@@ -68,8 +68,10 @@
         /** 그리는 동안 배경을 잠시 바꿔치기할 때 쓴다 (맨얼굴로 굽기) */
         let captureBg = null;
 
-        // 👁️ 뷰 모드 ('after', 'before', 'split')
+        // 👁️ 뷰 모드 ('after', 'before', 'split', 'ab' — 기법 A ↔ B 비교)
         let viewMode = 'after';
+        /** 기법 A ↔ B 비교에서 왼쪽(A)에 깔 사본 (확대 · 이동 없이 그린 것) */
+        let abSnapA = null;
         let splitRatio = 0.5;
         let isDraggingSplit = false;
 
@@ -144,7 +146,8 @@
                 upperLeftVolume, upperRightVolume, lowerLeftVolume, lowerRightVolume,
                 cornerSharpL, cornerSharpR,
                 cornerOverU, cornerOverL,
-                blurVal, density, gloss
+                blurVal, density, gloss,
+                lipHealMarks: lipHealMarks.slice()
             };
         }
 
@@ -241,6 +244,18 @@
         /** 입꼬리에서 안쪽으로 이 만큼이 '바깥쪽 구간' 이다 (0~1 파라미터 기준) */
         const CORNER_OVER_REACH = 0.34;
 
+        /**
+         * 윗입술 오버립 세기 (2026-11-18 현장 의견: "입술산 각도 · 간격이 어색하다").
+         * 예전에는 sin(tπ) — 한가운데(인중 골)가 가장 많이, 입술산은 그보다 덜 밀렸다.
+         * 그러면 올릴수록 골이 메워져 입술산이 뭉툭해지고 둘 사이가 벌어져 보인다.
+         * 입술산 ~ 입술산 구간은 똑같이 밀고(모양 그대로 평행 이동), 입꼬리로 갈수록 줄인다.
+         */
+        function overTopWeight(t) {
+            const sn = Math.sin(t * Math.PI);
+            // 입술산 ~ 입술산은 거의 같게(평행 이동), 어깨는 둥글게 — 평평하게만 밀면 윗선이 네모져 보인다
+            return 0.5 * sn + 0.5 * Math.min(1, sn / Math.sin(0.34 * Math.PI));
+        }
+
         /** 바깥쪽 구간에서의 밀어내는 세기 (0 = 안 밀림) */
         function cornerOverWeight(t) {
             const R = CORNER_OVER_REACH;
@@ -259,9 +274,16 @@
         // 🎨 컬러 & 기법 상태
         let currentColor = CFG.default_color;
         let currentTech = CFG.default_tech;
+        /** 💧 색소 조색 — 겹쳐 올린 색소 (최대 3). 비어 있으면 currentColor 한 가지를 쓴다. [{name, hex, a(10~100)}] */
+        let pigLayers = [];
         let density = 100;
         let opacity = 85;
+        /** 🔅 기존 입술 진하기 (2026-10-30 현장 피드백) — 100 = 사진 그대로, 낮추면 원래 입술 자리를 피부톤으로 덮는다.
+         *  틴트를 반투명으로 올리면 원래 입술색이 비쳐, 볼륨으로 넓힌 자리(피부 위)와 색이 달라 보였다. */
+        let natLip = 100;
         let gloss = 0;
+        /** 빛 방향 (도) — 0 = 정면 위에서, - 왼쪽에서, + 오른쪽에서. 광택이 빛 오는 쪽으로 옮겨 가고 그쪽이 더 밝다 */
+        let glossAngle = 45;      // 빛이 오는 쪽 — 0° 위, 시계 방향 (90° 오른쪽 · 180° 아래 · 270° 왼쪽). 기본 45° 사선
         let blurVal = 3.5;
 
 
@@ -452,12 +474,10 @@
             }
             // 상부 외곽 오버립 (전체 상단 부드러운 아치 확장)
             if (upperTopOver > 0) {
-                y -= upperTopOver * Math.sin(t * Math.PI) * (h / 600);
+                y -= upperTopOver * overTopWeight(t) * (h / 600);
             }
             // 입꼬리 오버립 — 입술산에서 입꼬리로 가는 구간만 위로
-            if (cornerOverU > 0) {
-                y -= cornerOverU * cornerOverWeight(t) * (h / 600);
-            }
+            // (입꼬리 오버립은 getTransformedCurves 에서 곡선 전체를 보고 채운다 — fillCornerOver)
             // 윗입술 좌/우 비대칭 볼륨
             if (t < 0.5 && upperLeftVolume !== 0) {
                 y -= upperLeftVolume * Math.sin(t * 2 * Math.PI) * (h / 600);
@@ -608,9 +628,7 @@
                 y += lowerBottomOver * Math.sin(t * Math.PI) * (h / 600);
             }
             // 입꼬리 오버립 — 입꼬리로 가는 구간만 아래로
-            if (cornerOverL > 0) {
-                y += cornerOverL * cornerOverWeight(t) * (h / 600);
-            }
+            // (입꼬리 오버립은 getTransformedCurves 에서 곡선 전체를 보고 채운다 — fillCornerOver)
             // 4) 아랫입술 좌/우 비대칭 볼륨
             if (t < 0.5 && lowerLeftVolume !== 0) {
                 y += lowerLeftVolume * Math.sin(t * 2 * Math.PI) * (h / 600);
@@ -637,15 +655,61 @@
         }
 
         // ✨ 윗입술 / 아랫입술 완전 분리된 독립 폐곡선 산출 (자연스러운 볼륨감 및 C-커브 스무딩)
+        /**
+         * 입꼬리 오버립 (2026-11-18 현장 의견: "입술산 간격이 너무 멀다 · 입꼬리가 어색하다").
+         * 예전에는 입술산과 입꼬리 한가운데를 사인 곡선으로 밀어 올렸다. 그 자리에 혹이 하나 더 생겨
+         * 입술산이 양옆으로 벌어진 M 자처럼 보였다.
+         * 이제는 입술산(아랫입술은 가장 아래 점)에서 입꼬리까지 볼록한 호를 그려 놓고,
+         * 원래 선을 그 호 쪽으로 끌어간다. 호는 입술산보다 높아지지 않으므로 혹이 생기지 않고,
+         * 입술산 자리 · 입꼬리 점은 그대로다. 조절바 값(px)만큼 밀어 올리고, 가장 도톰한 호에서 멈춘다.
+         * @param dir -1 윗입술(위로) · +1 아랫입술(아래로)
+         */
+        function fillCornerOver(pts, amount, dir) {
+            // 2026-11-19 다시 고침: '가장 도톰한 호' 를 입술산 높이로 막아 두었더니, 웃는 얼굴처럼 입술선이 거의 평평하면
+            // 입꼬리와 입술산 높이 차이가 몇 px 뿐이라 20 을 올려도 거의 그대로였다.
+            // 이제 입꼬리(0)에서 입술산(1)까지 부드럽게 올라가며 밀고, 입술산에서 가운데 골로 가면서 절반까지 줄인다.
+            // 입술산이 가장 많이 밀리고 그 사이는 그보다 덜 밀리므로 혹이 생기지 않고, 골이 남아 입술산 모양도 산다.
+            const n = pts.length;
+            if (!(amount > 0) || n < 7) return pts;
+            // 조절바 0 ~ 20. 예전 5 의 세기를 20 까지 고르게 나눠 쓰도록 0.42 를 곱한다 (20 ≒ 예전 8.4)
+            const push = amount * 0.42 * (canvas.height / 600);
+            const out = pts.map(function (q) { return [q[0], q[1]]; });
+            const mid = Math.floor((n - 1) / 2);
+            const side = function (from, to, step) {
+                let pk = -1;
+                for (let i = from; step > 0 ? i <= to : i >= to; i += step) {
+                    const t = i / (n - 1), d = Math.min(t, 1 - t);
+                    if (d < 0.12) continue;
+                    if (pk < 0 || dir * pts[i][1] > dir * pts[pk][1]) pk = i;
+                }
+                if (pk < 0) pk = from + step * Math.round(Math.abs(to - from) * 0.6);
+                const a = Math.abs(pk - from), b = Math.abs(to - pk) || 1;
+                for (let i = from; step > 0 ? i <= to : i >= to; i += step) {
+                    const d = Math.abs(i - from);
+                    let wgt;
+                    // 입꼬리와 입술산 사이만 둥글게 밀고, 입꼬리 점 · 입술산 · 가운데는 그대로 둔다 (2026-11-19 원장님:
+                    // "전체가 아니라 양쪽 끝에만 살짝"). 174 처럼 입술산에서 가운데까지 밀면 볼륨 조절과 같아진다.
+                    const u = d / (a || 1);
+                    wgt = d <= a ? Math.pow(Math.sin(Math.PI * u), 1.3) : 0;
+                    out[i][1] = pts[i][1] + dir * push * wgt;
+                }
+            };
+            side(0, mid, 1);
+            side(n - 1, n - 1 - mid, -1);
+            if ((n - 1) % 2 === 0) out[mid][1] = (out[mid - 1][1] + out[mid + 1][1]) / 2;
+            out[0][1] = pts[0][1]; out[n - 1][1] = pts[n - 1][1];   // 입꼬리 점은 그대로
+            return out;
+        }
+
         function getTransformedCurves() {
             const uo_t = upperRawPts.map((p, i) => transformUpperOuter(p, i / (upperRawPts.length - 1)));
             const ui_t = upperInnerRawPts.map((p, i) => transformUpperInner(p, i / (upperInnerRawPts.length - 1)));
             const lo_t = lowerRawPts.map((p, i) => transformLowerOuter(p, i / (lowerRawPts.length - 1)));
             const li_t = lowerInnerRawPts.map((p, i) => transformLowerInner(p, i / (lowerInnerRawPts.length - 1)));
 
-            const smoothUpperOuter = computeOpenSpline(uo_t, 45);
+            const smoothUpperOuter = fillCornerOver(computeOpenSpline(uo_t, 45), cornerOverU, -1);
             const smoothUpperInner = computeOpenSpline(ui_t, 35);
-            const smoothLowerOuter = computeOpenSpline(lo_t, 45);
+            const smoothLowerOuter = fillCornerOver(computeOpenSpline(lo_t, 45), cornerOverL, 1);
             const smoothLowerInner = computeOpenSpline(li_t, 35);
 
             // 1. 윗입술 독립 폐곡선 (스무딩 필터로 입꼬리 쐐기 각짐 제거 및 볼륨 유지)
@@ -879,6 +943,376 @@
 
 
 
+        /** 화면 원색을 '피부에 자리 잡은 색' 으로 — 채도를 조금 빼고 아주 밝은 값은 눌러 형광기를 없앤다 */
+        function settleColor(c) {
+            const lum = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+            const k = lum > 190 ? 1.15 : 0.86;          // 채도 86% — 흰 바탕 색소(아주 밝은 색)는 오히려 살려야 분홍이 남는다
+            let r = lum + (c.r - lum) * k, g = lum + (c.g - lum) * k, b = lum + (c.b - lum) * k;
+            const top = Math.max(r, g, b);
+            if (top > 232) { const f = 232 / top; r *= f; g *= f; b *= f; }
+            return { r: Math.round(r), g: Math.round(g), b: Math.round(b) };
+        }
+
+        // ── 매트 / 글로스 (2026-11-19 파트너 의견: "같은 결과를 글로스 타입 · 매트 타입으로 보여 줄 수 있으면") ──
+        const wetBufs = {};
+        function wetBuffer(name, w, h) {
+            let c = wetBufs[name];
+            if (!c) c = wetBufs[name] = document.createElement('canvas');
+            if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+            return { canvas: c, ctx: c.getContext('2d') };
+        }
+        function tracePath(g, pts, ox, oy) {
+            g.beginPath();
+            if (!pts || pts.length < 3) return;
+            g.moveTo(pts[0][0] - ox, pts[0][1] - oy);
+            for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0] - ox, pts[i][1] - oy);
+            g.closePath();
+        }
+        function boundsOf(pts) {
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            (pts || []).forEach(function (q) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; });
+            return { x0: x0, y0: y0, x1: x1, y1: y1, w: x1 - x0, h: y1 - y0 };
+        }
+        function lipBounds(curves) {
+            const u = boundsOf(curves.closedUpperLoop), l = boundsOf(curves.closedLowerLoop);
+            const x0 = Math.min(u.x0, l.x0), y0 = Math.min(u.y0, l.y0), x1 = Math.max(u.x1, l.x1), y1 = Math.max(u.y1, l.y1);
+            return { x0: x0, y0: y0, x1: x1, y1: y1, w: x1 - x0, h: y1 - y0, u: u, l: l };
+        }
+        /**
+         * 젖은 광택. 실제 글로스는 입술이 볼록한 자리에서, 잔주름 · 요철 하나하나가 빛을 받는 면마다
+         * 하얗게 잘게 끊어진 반사가 맺힌다 (2026-11-20 참고 사진). 그래서
+         *   ① 반사가 많이 맺힐 자리(아랫입술 가운데 · 윗입술 양 봉우리 아래)를 빛 덩어리로 정하고
+         *   ② 사진 속 입술에서 잔주름(요철)을 뽑아, 빛 방향을 향한 면만 또렷한 반사로 얹고
+         *   ③ 그 자리 둘레에 은은한 물기를 깐다.
+         */
+        function renderWetGloss(ctx, w, h, curves, glossVal) {
+            const k = Math.min(1, glossVal / 100) * 1.15;
+            const b = lipBounds(curves);
+            if (!(b.w > 8 && b.h > 6)) return;
+            const pad = 6;
+            const rx = Math.max(0, Math.floor(b.x0 - pad)), ry = Math.max(0, Math.floor(b.y0 - pad));
+            const rw = Math.min(w - rx, Math.ceil(b.w + pad * 2)), rh = Math.min(h - ry, Math.ceil(b.h + pad * 2));
+            if (rw < 4 || rh < 4) return;
+            // ② 입술 결
+            const tex = wetBuffer('tex', rw, rh);
+            tex.ctx.clearRect(0, 0, rw, rh);
+            tex.ctx.filter = 'grayscale(1) contrast(3.4) brightness(1.5)';
+            // 판에 걸린 배율 · 이동을 거슬러 사진 좌표의 그 자리를 읽는다
+            const m = ctx.getTransform ? ctx.getTransform() : { a: 1, d: 1, e: 0, f: 0 };
+            tex.ctx.drawImage(ctx.canvas, m.a * rx + m.e, m.d * ry + m.f, m.a * rw, m.d * rh, 0, 0, rw, rh);
+            tex.ctx.filter = 'none';
+            // ① 빛 덩어리 (검은 바탕 위)
+            const hl = wetBuffer('hl', rw, rh);
+            const g = hl.ctx;
+            g.globalCompositeOperation = 'source-over';
+            g.fillStyle = '#000';
+            g.fillRect(0, 0, rw, rh);
+            const blob = function (cx, cy, ax, ay, a) {
+                if (!(ax > 1 && ay > 1)) return;
+                g.save();
+                g.translate(cx - rx, cy - ry);
+                g.scale(ax, ay);
+                const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+                gr.addColorStop(0, 'rgba(255,255,255,' + a + ')');
+                gr.addColorStop(0.55, 'rgba(255,255,255,' + (a * 0.45).toFixed(3) + ')');
+                gr.addColorStop(1, 'rgba(255,255,255,0)');
+                g.fillStyle = gr;
+                g.beginPath(); g.arc(0, 0, 1, 0, Math.PI * 2); g.fill();
+                g.restore();
+            };
+            const cx = (b.x0 + b.x1) / 2;
+            // 빛 방향: 빛이 오는 쪽으로 빛 덩어리가 옮겨 가고, 그쪽 것은 밝게 · 반대쪽은 어둡게
+            const sx = Math.sin(glossAngle * Math.PI / 180);          // 왼쪽 -1 ~ 오른쪽 1
+            const sy = (1 - Math.cos(glossAngle * Math.PI / 180)) / 2;  // 위 0 ~ 아래 1
+            const lx = sx * b.l.w * 0.20, ux = sx * b.u.w * 0.16;
+            const ly = sy * b.l.h * 0.22, uy = sy * b.u.h * 0.20;
+            const near = function (side) { return Math.max(0.15, Math.min(1.25, 1 + 0.6 * side * sx)); };   // side: -1 왼쪽 · +1 오른쪽
+            // 아랫입술: 가운데 볼록한 곳에 크게, 양옆에 작게
+            blob(cx + lx, b.l.y0 + b.l.h * 0.44 + ly, b.l.w * 0.30, b.l.h * 0.34, 1);
+            blob(cx - b.l.w * 0.24 + lx * 0.6, b.l.y0 + b.l.h * 0.42 + ly, b.l.w * 0.13, b.l.h * 0.24, 0.55 * near(-1));
+            blob(cx + b.l.w * 0.24 + lx * 0.6, b.l.y0 + b.l.h * 0.42 + ly, b.l.w * 0.13, b.l.h * 0.24, 0.55 * near(1));
+            // 윗입술: 양 봉우리 아래
+            blob(cx - b.u.w * 0.16 + ux, b.u.y0 + b.u.h * 0.56 + uy, b.u.w * 0.15, b.u.h * 0.30, Math.min(1, 0.7 * near(-1)));
+            blob(cx + b.u.w * 0.16 + ux, b.u.y0 + b.u.h * 0.56 + uy, b.u.w * 0.15, b.u.h * 0.30, Math.min(1, 0.7 * near(1)));
+            // ── 입술 요철 따라 맺히는 빛 (2026-11-20 원장님 참고 사진) ──────────────────────
+            // 실제 글로스 입술은 '빛 덩어리' 가 아니라, 입술의 잔주름 · 요철 하나하나가 빛을 받는 면에서
+            // 하얗게 잘게 끊어진 반사가 맺힌다. 그래서 사진 속 입술에서 잔주름(요철)을 뽑아 내고,
+            // 그 요철 가운데 '빛이 오는 쪽을 향한 면' 만 골라 또렷한 반사로 얹는다.
+            // 빛 덩어리(zone)는 반사가 많이 맺힐 자리를 정하는 데만 쓴다.
+            const zoneData = g.getImageData(0, 0, rw, rh).data;
+            // 입술 안쪽
+            const clip = wetBuffer('clip', rw, rh);
+            clip.ctx.clearRect(0, 0, rw, rh);
+            clip.ctx.fillStyle = '#fff';
+            [curves.closedUpperLoop, curves.closedLowerLoop].forEach(function (lp) { tracePath(clip.ctx, lp, rx, ry); clip.ctx.fill(); });
+            const clipData = clip.ctx.getImageData(0, 0, rw, rh).data;
+            // 입술 경계 · 입 다문 선 바로 곁은 빼고 (그 선을 따라 흰 줄이 생겼다) — 안쪽으로 조금 깎은 판
+            const inner = wetBuffer('clipinner', rw, rh);
+            inner.ctx.clearRect(0, 0, rw, rh);
+            inner.ctx.filter = 'blur(' + Math.max(1, b.h * 0.035).toFixed(1) + 'px)';
+            inner.ctx.drawImage(clip.canvas, 0, 0);
+            inner.ctx.filter = 'none';
+            const innerData = inner.ctx.getImageData(0, 0, rw, rh).data;
+            // 사진 속 입술의 밝기 (사진 좌표로 — 확대 배율은 위에서 거슬러 읽었다)
+            const raw = wetBuffer('raw', rw, rh);
+            raw.ctx.clearRect(0, 0, rw, rh);
+            raw.ctx.drawImage(ctx.canvas, m.a * rx + m.e, m.d * ry + m.f, m.a * rw, m.d * rh, 0, 0, rw, rh);
+            const rd = raw.ctx.getImageData(0, 0, rw, rh).data;
+            const N = rw * rh;
+            const L = new Float32Array(N), B = new Float32Array(N), T = new Float32Array(N);
+            for (let q = 0, o = 0; q < N; q++, o += 4) L[q] = 0.299 * rd[o] + 0.587 * rd[o + 1] + 0.114 * rd[o + 2];
+            // 큰 음영(입술의 둥근 모양)을 빼고 잔주름만 남긴다 — 상자 흐림 두 번 = 부드러운 흐림
+            const rad = Math.max(1, Math.round(b.h * 0.025));
+            const boxBlur = function (src, dst, r) {
+                for (let y = 0; y < rh; y++) {           // 가로
+                    let acc = 0; const row = y * rw;
+                    for (let x = -r; x <= r; x++) acc += src[row + Math.min(rw - 1, Math.max(0, x))];
+                    for (let x = 0; x < rw; x++) {
+                        T[row + x] = acc / (2 * r + 1);
+                        acc += src[row + Math.min(rw - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
+                    }
+                }
+                for (let x = 0; x < rw; x++) {           // 세로
+                    let acc = 0;
+                    for (let y = -r; y <= r; y++) acc += T[Math.min(rh - 1, Math.max(0, y)) * rw + x];
+                    for (let y = 0; y < rh; y++) {
+                        dst[y * rw + x] = acc / (2 * r + 1);
+                        acc += T[Math.min(rh - 1, y + r + 1) * rw + x] - T[Math.max(0, y - r) * rw + x];
+                    }
+                }
+            };
+            boxBlur(L, B, rad); boxBlur(B, B, rad);
+            const HP = new Float32Array(N);
+            let sum = 0, sum2 = 0, cnt = 0;
+            for (let q = 0; q < N; q++) {
+                HP[q] = L[q] - B[q];
+                if (clipData[q * 4 + 3] > 128) { sum += HP[q]; sum2 += HP[q] * HP[q]; cnt++; }
+            }
+            const sd = cnt ? Math.max(1.5, Math.sqrt(Math.max(0, sum2 / cnt - (sum / cnt) * (sum / cnt)))) : 4;
+            // 빛이 오는 쪽 (0° 위 · 90° 오른쪽 · 180° 아래 · 270° 왼쪽)
+            // (2026-11-21) 정수 칸 이웃 대신 기울기 · 빛 방향 내적 — 각도를 돌려도 주름 무늬는 그대로, 반사만 연속으로 옮겨 간다
+            const ang = glossAngle * Math.PI / 180;
+            const step = Math.max(1, b.h * 0.012);
+            const ox = Math.sin(ang) * step, oy = -Math.cos(ang) * step;
+            const sstep = function (e0, e1, v) { const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+            const gl = wetBuffer('glint', rw, rh);
+            const out = gl.ctx.createImageData(rw, rh), od = out.data;
+            for (let y = 1; y < rh - 1; y++) {
+                for (let x = 1; x < rw - 1; x++) {
+                    const q = y * rw + x;
+                    const cl = clipData[q * 4 + 3] / 255;
+                    if (cl <= 0) continue;
+                    const zone = zoneData[q * 4] / 255;                 // 반사가 많이 맺힐 자리 (0 ~ 1)
+                    const gx = (HP[q + 1] - HP[q - 1]) * 0.5, gy = (HP[q + rw] - HP[q - rw]) * 0.5;
+                    const face = -(gx * ox + gy * oy) / sd;               // 빛 쪽을 향한 경사
+                    const ridge = HP[q] / sd;                             // 도드라진 결
+                    let v = Math.max(sstep(0.55, 1.6, face), 0.85 * sstep(0.9, 2.2, ridge));
+                    // 반사는 빛 덩어리 자리에 몰리고, 그 밖에서는 아주 드물게만
+                    v *= Math.min(1, 0.12 + zone * 1.5);
+                    v *= cl * sstep(0.62, 0.92, innerData[q * 4 + 3] / 255);
+                    if (v <= 0.02) continue;
+                    const o = q * 4;
+                    od[o] = 255; od[o + 1] = 255; od[o + 2] = 255; od[o + 3] = Math.round(Math.min(1, v) * 255);
+                }
+            }
+            gl.ctx.putImageData(out, 0, 0);
+            // 반사 가장자리만 살짝 부드럽게 (사진 좌표 판에서)
+            const gls = wetBuffer('glintsoft', rw, rh);
+            gls.ctx.clearRect(0, 0, rw, rh);
+            gls.ctx.filter = 'blur(' + Math.max(0.5, b.h * 0.004).toFixed(2) + 'px)';
+            gls.ctx.drawImage(gl.canvas, 0, 0);
+            gls.ctx.filter = 'none';
+            // 은은한 물기 — 빛 덩어리를 입술 안쪽으로 오려 넓게 흐린 것
+            g.globalCompositeOperation = 'destination-in';
+            g.filter = 'blur(1.5px)';
+            g.drawImage(clip.canvas, 0, 0);
+            g.filter = 'none';
+            g.globalCompositeOperation = 'source-over';
+            const soft = wetBuffer('hlsoft', rw, rh);
+            soft.ctx.clearRect(0, 0, rw, rh);
+            soft.ctx.filter = 'blur(' + Math.max(1, b.h * 0.05).toFixed(1) + 'px)';
+            soft.ctx.drawImage(hl.canvas, 0, 0);
+            soft.ctx.filter = 'none';
+            ctx.save();
+            ctx.filter = 'none';
+            // 촉촉해 보이게 색을 살짝 깊고 맑게
+            ctx.globalCompositeOperation = 'soft-light';
+            ctx.globalAlpha = 0.22 * k;
+            ctx.drawImage(soft.canvas, rx, ry);
+            ctx.globalCompositeOperation = 'screen';
+            ctx.globalAlpha = 0.28 * k;
+            ctx.drawImage(soft.canvas, rx, ry);
+            // 요철 따라 맺힌 반사
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = Math.min(1, 0.95 * k);
+            ctx.drawImage(gls.canvas, rx, ry);
+            ctx.restore();
+        }
+        /**
+         * 입술 요철 명암 (2026-11-20 원장님 — "매트립도 빛 반사는 적지만 요철에 따라 색 명암이 달라진다").
+         * 색을 올리면 입술 결이 흐려져 판판한 색면처럼 보였다. 사진 속 입술에서 잔주름 · 요철을 뽑아,
+         * 빛 쪽을 향한 면은 살짝 밝게 · 반대쪽과 주름 골은 살짝 어둡게 다시 새긴다 (반사광 없이 명암만).
+         * 매트일수록 또렷하게, 글로스로 갈수록 조금 줄인다 (글로스는 반사가 그 몫을 한다).
+         * 모두 사진 좌표 판에서 계산하므로 확대해도 같다.
+         */
+        function renderLipRelief(ctx, w, h, curves) {
+            const b = lipBounds(curves);
+            if (!(b.w > 8 && b.h > 6)) return;
+            const pad = 4;
+            const rx = Math.max(0, Math.floor(b.x0 - pad)), ry = Math.max(0, Math.floor(b.y0 - pad));
+            const rw = Math.min(w - rx, Math.ceil(b.w + pad * 2)), rh = Math.min(h - ry, Math.ceil(b.h + pad * 2));
+            if (rw < 4 || rh < 4) return;
+            const m = ctx.getTransform ? ctx.getTransform() : { a: 1, d: 1, e: 0, f: 0 };
+            const raw = wetBuffer('rraw', rw, rh);
+            raw.ctx.clearRect(0, 0, rw, rh);
+            raw.ctx.drawImage(ctx.canvas, m.a * rx + m.e, m.d * ry + m.f, m.a * rw, m.d * rh, 0, 0, rw, rh);
+            const rd = raw.ctx.getImageData(0, 0, rw, rh).data;
+            const clip = wetBuffer('rclip', rw, rh);
+            clip.ctx.clearRect(0, 0, rw, rh);
+            clip.ctx.fillStyle = '#fff';
+            [curves.closedUpperLoop, curves.closedLowerLoop].forEach(function (lp) { tracePath(clip.ctx, lp, rx, ry); clip.ctx.fill(); });
+            // 경계 쪽으로 갈수록 스르르 줄인다
+            const inner = wetBuffer('rinner', rw, rh);
+            inner.ctx.clearRect(0, 0, rw, rh);
+            inner.ctx.filter = 'blur(' + Math.max(1, b.h * 0.03).toFixed(1) + 'px)';
+            inner.ctx.drawImage(clip.canvas, 0, 0);
+            inner.ctx.filter = 'none';
+            const cd = inner.ctx.getImageData(0, 0, rw, rh).data;
+            const N = rw * rh;
+            const L = new Float32Array(N), B = new Float32Array(N), T = new Float32Array(N);
+            for (let q = 0, o = 0; q < N; q++, o += 4) L[q] = 0.299 * rd[o] + 0.587 * rd[o + 1] + 0.114 * rd[o + 2];
+            const rad = Math.max(1, Math.round(b.h * 0.03));
+            const blur = function (src, dst, r) {
+                for (let y = 0; y < rh; y++) {
+                    let acc = 0; const row = y * rw;
+                    for (let x = -r; x <= r; x++) acc += src[row + Math.min(rw - 1, Math.max(0, x))];
+                    for (let x = 0; x < rw; x++) { T[row + x] = acc / (2 * r + 1); acc += src[row + Math.min(rw - 1, x + r + 1)] - src[row + Math.max(0, x - r)]; }
+                }
+                for (let x = 0; x < rw; x++) {
+                    let acc = 0;
+                    for (let y = -r; y <= r; y++) acc += T[Math.min(rh - 1, Math.max(0, y)) * rw + x];
+                    for (let y = 0; y < rh; y++) { dst[y * rw + x] = acc / (2 * r + 1); acc += T[Math.min(rh - 1, y + r + 1) * rw + x] - T[Math.max(0, y - r) * rw + x]; }
+                }
+            };
+            blur(L, B, rad); blur(B, B, rad);
+            let sum = 0, sum2 = 0, cnt = 0;
+            for (let q = 0; q < N; q++) {
+                const v = L[q] - B[q]; L[q] = v;                      // L 을 잔주름(고주파)으로 다시 쓴다
+                if (cd[q * 4 + 3] > 200) { sum += v; sum2 += v * v; cnt++; }
+            }
+            const sd = cnt ? Math.max(1.5, Math.sqrt(Math.max(0, sum2 / cnt - (sum / cnt) * (sum / cnt)))) : 4;
+            const ang = glossAngle * Math.PI / 180;
+            const st = Math.max(1, b.h * 0.012);
+            const ox = Math.sin(ang) * st, oy = -Math.cos(ang) * st;
+            const strength = 1 - 0.45 * Math.min(1, gloss / 100);      // 매트 1 · 글로스 0.55
+            const out = wetBuffer('rshade', rw, rh);
+            const img = out.ctx.createImageData(rw, rh), od = img.data;
+            for (let y = 0; y < rh; y++) {
+                for (let x = 0; x < rw; x++) {
+                    const q = y * rw + x, a = cd[q * 4 + 3] / 255;
+                    const o = q * 4;
+                    if (a <= 0.01) continue;
+                    const xl = x > 0 ? q - 1 : q, xr = x < rw - 1 ? q + 1 : q;
+                    const yu = y > 0 ? q - rw : q, yd = y < rh - 1 ? q + rw : q;
+                    const gx = (L[xr] - L[xl]) / Math.max(1, xr - xl), gy = (L[yd] - L[yu]) / Math.max(1, (yd - yu) / rw);
+                    const face = -(gx * ox + gy * oy) / sd;                  // 빛 쪽을 향하면 + (기울기 · 빛 방향 내적)
+                    const fine = L[q] / sd;                                  // 결 자체 (골은 -)
+                    let v = 22 * Math.max(-2.2, Math.min(2.2, face)) + 14 * Math.max(-2.5, Math.min(2.5, fine));
+                    v *= strength;
+                    const g = Math.max(0, Math.min(255, 128 + v));
+                    od[o] = od[o + 1] = od[o + 2] = g; od[o + 3] = Math.round(a * 255);
+                }
+            }
+            out.ctx.putImageData(img, 0, 0);
+            ctx.save();
+            ctx.filter = 'none';
+            ctx.globalCompositeOperation = 'soft-light';      // 128 은 그대로, 밝으면 밝게 · 어두우면 어둡게 (색은 지킨다)
+            ctx.globalAlpha = 1;
+            ctx.drawImage(out.canvas, rx, ry);
+            ctx.restore();
+        }
+
+        /**
+         * 틴트립 진하기 판 (사진 좌표). 윗입술 · 아랫입술 각각 세로줄마다 '맞닿는 선 → 바깥 경계' 를 0 → 1 로,
+         * 가로로는 입술 가운데 → 입꼬리를 0 → 1 로 재어, 둘을 합한 거리만큼 부드럽게 옅어진다.
+         * 그래서 진하기의 중심은 맞닿는 선의 정 가운데 하나이고, 등고선이 입술 모양을 따라 퍼진다.
+         */
+        function tintGradMask(curves, w, h) {
+            const b = lipBounds(curves);
+            if (!(b.w > 8 && b.h > 6)) return null;
+            const pad = 3;
+            const rx = Math.max(0, Math.floor(b.x0 - pad)), ry = Math.max(0, Math.floor(b.y0 - pad));
+            const rw = Math.min(w - rx, Math.ceil(b.w + pad * 2)), rh = Math.min(h - ry, Math.ceil(b.h + pad * 2));
+            if (rw < 4 || rh < 4) return null;
+            const read = function (name, lp) {
+                const c = wetBuffer(name, rw, rh);
+                c.ctx.clearRect(0, 0, rw, rh);
+                c.ctx.fillStyle = '#fff';
+                if (lp && lp.length > 2) { tracePath(c.ctx, lp, rx, ry); c.ctx.fill(); }
+                return c.ctx.getImageData(0, 0, rw, rh).data;
+            };
+            const U = read('tgu', curves.closedUpperLoop), Lo = read('tgl', curves.closedLowerLoop);
+            const cx = (b.x0 + b.x1) / 2 - rx, half = Math.max(4, b.w / 2);
+            const sstep = function (e0, e1, v) { const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+            const out = wetBuffer('tgrad', rw, rh);
+            const img = out.ctx.createImageData(rw, rh), od = img.data;
+            for (let x = 0; x < rw; x++) {
+                // 이 세로줄에서 윗입술 · 아랫입술이 차지하는 범위
+                let u0 = -1, u1 = -1, l0 = -1, l1 = -1;
+                for (let y = 0; y < rh; y++) {
+                    const o = (y * rw + x) * 4 + 3;
+                    if (U[o] > 100) { if (u0 < 0) u0 = y; u1 = y; }
+                    if (Lo[o] > 100) { if (l0 < 0) l0 = y; l1 = y; }
+                }
+                const th = Math.min(1, Math.abs(x + 0.5 - cx) / half);       // 가운데 0 → 입꼬리 1
+                const fill = function (y0, y1, fromBottom) {
+                    if (y0 < 0) return;
+                    const span = Math.max(1, y1 - y0);
+                    for (let y = y0; y <= y1; y++) {
+                        const tv = fromBottom ? (y1 - y) / span : (y - y0) / span;   // 맞닿는 선 0 → 바깥 경계 1
+                        const d = Math.sqrt(tv * tv * 0.9 + th * th * 0.75);
+                        const a = 1 - sstep(0.0, 1.05, d);
+                        const o = (y * rw + x) * 4;
+                        od[o] = od[o + 1] = od[o + 2] = 255;
+                        od[o + 3] = Math.max(od[o + 3], Math.round(a * 255));
+                    }
+                };
+                fill(u0, u1, true);    // 윗입술: 아래쪽(맞닿는 선)이 0
+                fill(l0, l1, false);   // 아랫입술: 위쪽(맞닿는 선)이 0
+            }
+            out.ctx.putImageData(img, 0, 0);
+            // 세로줄 계단이 보이지 않게 살짝만 흐린다 (사진 좌표 판에서)
+            const sm = wetBuffer('tgrads', rw, rh);
+            sm.ctx.clearRect(0, 0, rw, rh);
+            sm.ctx.filter = 'blur(' + Math.max(1, b.h * 0.04).toFixed(1) + 'px)';
+            sm.ctx.drawImage(out.canvas, 0, 0);
+            sm.ctx.filter = 'none';
+            return { canvas: sm.canvas, x: rx, y: ry };
+        }
+
+        /** 마무리 단추(매트 · 글로스)를 지금 값에 맞춘다 */
+        function syncFinish() {
+            const r = document.getElementById('rngGloss'), v = document.getElementById('valGloss');
+            if (r) r.value = String(Math.round(gloss));
+            if (v) v.textContent = String(Math.round(gloss));
+        }
+        // 색마다 고른 매트 · 글로스 비율을 기억한다 — 그 색을 다시 고르면 그 비율로 (2026-11-20)
+        const GLOSS_KEY = 'pmus.glossByColor';
+        let glossByColor = {};
+        try { const g = JSON.parse(localStorage.getItem(GLOSS_KEY) || '{}'); if (g && typeof g === 'object') glossByColor = g; } catch (e) { glossByColor = {}; }
+        function glossKey() { return pigLayers.length ? 'pig:' + pigLabel() : String(currentColor || '').toLowerCase(); }
+        function rememberGloss() {
+            glossByColor[glossKey()] = gloss;
+            try { localStorage.setItem(GLOSS_KEY, JSON.stringify(glossByColor)); } catch (e) { /* 이번에만 쓴다 */ }
+        }
+        /** 색이 바뀌었을 때 — 그 색에 기억해 둔 비율이 있으면 그것으로 */
+        function recallGloss() {
+            const g = glossByColor[glossKey()];
+            if (typeof g !== 'number' || g === gloss) return;
+            gloss = Math.max(0, Math.min(100, g));
+            syncFinish();
+        }
+
         // 🎨 윗입술/아랫입술 독립 틴트 시뮬레이션 렌더링
         function renderTintSimulation(targetCtx, w, h, curves) {
             if (!fillTint) return;
@@ -887,9 +1321,14 @@
 
             const { canvas: offCanvas, ctx: offCtx } = getBufferCanvas('tint', w, h);
 
-            const rgb = hexToRgb(currentColor);
             const alpha = (opacity / 100.0) * (density / 100.0);
-            offCtx.fillStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`;
+            // 색소 조색: 고른 차례대로(아래 → 위) 같은 자리에 겹쳐 칠한다. 색소가 없으면 기본 색 한 가지.
+            const tintLayers = pigLayers.length
+                ? pigLayers.map(function (l) { return { rgb: hexToRgb(l.hex), a: l.a / 100 }; })
+                : [{ rgb: hexToRgb(currentColor), a: 1 }];
+            tintLayers.forEach(function (L) {
+            L.rgb = settleColor(L.rgb);
+            offCtx.fillStyle = `rgba(${L.rgb.r}, ${L.rgb.g}, ${L.rgb.b}, ${Math.min(1, alpha * L.a)})`;
 
             // 1. 윗입술 채움
             if (closedUpper && closedUpper.length > 2) {
@@ -912,27 +1351,111 @@
                 offCtx.closePath();
                 offCtx.fill();
             }
+            });
 
             // 주름 질감 보존 블렌딩
             targetCtx.save();
+            targetCtx.filter = 'none';
             if (blurVal > 0) {
-                targetCtx.filter = `blur(${blurVal}px)`;
-            } else {
-                targetCtx.filter = 'none';
+                // 경계 흐림은 사진 좌표 판(offCanvas)에 건다 — 그리는 판에 걸면 확대할수록 경계가 또렷해졌다
+                const bl = wetBuffer('tintblur', w, h);
+                bl.ctx.clearRect(0, 0, w, h);
+                bl.ctx.filter = `blur(${blurVal}px)`;
+                bl.ctx.drawImage(offCanvas, 0, 0);
+                bl.ctx.filter = 'none';
+                offCtx.save();
+                offCtx.globalCompositeOperation = 'copy';
+                offCtx.drawImage(bl.canvas, 0, 0);
+                offCtx.restore();
             }
-            targetCtx.globalCompositeOperation = (currentTech === 'water_color' || currentTech === 'natural') ? "multiply" : "source-over";
-            targetCtx.drawImage(offCanvas, 0, 0);
+            // 색 올리기 (2026-11-18 현장 의견: "어떤 색을 골라도 형광톤처럼 뜬다").
+            // 예전에는 고른 색을 입술 위에 거의 불투명하게 덮어 칠했다. 화면의 원색이 그대로 올라와
+            // 입술 결 · 음영이 사라지고, 살빛보다 밝고 쨍한 '칠한 색' 이 되어 형광펜처럼 보였다.
+            // 실제 착색은 피부 속 색소가 비쳐 보이는 것이라 ① 입술의 밝고 어두움(결 · 음영)은 그대로 남고
+            // ② 색은 살빛과 섞여 조금 가라앉으며 ③ 올릴수록 살짝 어두워진다. 그 차례로 얹는다.
+            //   color    : 색상 · 채도만 색소 쪽으로 (밝기는 사진의 입술 것)
+            //   multiply : 색소가 빛을 먹는 만큼 조금 깊게
+            //   덮기     : 아주 옅게 — 어두운 입술에 밝은 색을 올렸을 때 밝아지는 몫
+            const soft = (currentTech === 'natural' || currentTech === 'tint_lip');
+            // 아주 밝은 색(크림드핑크 · 코튼캔디처럼 흰 바탕에 분홍이 살짝 든 색소)은 '색만' 입히면
+            // 채도가 낮아 입술이 회색 · 보랏빛으로 죽는다 (2026-11-20 현장). 실제로는 흰 바탕 색소라
+            // 입술을 밝게 덮으며 분홍이 비친다 — 밝을수록 '색만 입히기' · 곱하기를 줄이고 덮기를 늘린다.
+            let pale = 0;
+            tintLayers.forEach(function (L) {
+                const lum = (0.299 * L.rgb.r + 0.587 * L.rgb.g + 0.114 * L.rgb.b) / 255;
+                pale = Math.max(pale, Math.max(0, Math.min(1, (lum - 0.62) / 0.24)) * Math.min(1, L.a * 1.4));
+            });
+            const layTint = function (mul) {
+                targetCtx.globalCompositeOperation = "color";
+                if (targetCtx.globalCompositeOperation === "color") {
+                    targetCtx.globalAlpha = (soft ? 0.82 : 0.92) * mul * (1 - 0.8 * pale);
+                    targetCtx.drawImage(offCanvas, 0, 0);
+                    targetCtx.globalCompositeOperation = "multiply";
+                    targetCtx.globalAlpha = (soft ? 0.52 : 0.64) * mul * (1 - 0.95 * pale);
+                    targetCtx.drawImage(offCanvas, 0, 0);
+                    targetCtx.globalCompositeOperation = "source-over";
+                    targetCtx.globalAlpha = Math.min(1, (pigLayers.length ? 0.22 : (soft ? 0.10 : 0.18)) + 0.55 * pale) * mul;
+                    targetCtx.drawImage(offCanvas, 0, 0);
+                } else {
+                    // 'color' 섞기를 모르는 오래된 브라우저 — 곱하기 + 옅은 덮기로 대신한다
+                    targetCtx.globalCompositeOperation = "multiply";
+                    targetCtx.globalAlpha = 0.7 * mul;
+                    targetCtx.drawImage(offCanvas, 0, 0);
+                    targetCtx.globalCompositeOperation = "source-over";
+                    targetCtx.globalAlpha = 0.3 * mul;
+                    targetCtx.drawImage(offCanvas, 0, 0);
+                }
+            };
+            // 맑은 발색 (2026-11-19 파트너 의견: "쨍한 크레파스 느낌이 아니라 맑은 컬러를 선호한다").
+            // 입술 전체를 같은 진하기로 칠하면 색종이를 오려 붙인 것처럼 보인다. 요즘 시술 결과는
+            // 입 다문 선 쪽이 가장 진하고 바깥 경계로 갈수록 스르르 옅어진다 (스머지 · 그라데이션).
+            // 그래서 옅게 한 번 고르게 깔고, 가장자리를 흐린 것을 그 위에 한 번 더 올린다.
+            // 풀립 · 벨벳은 경계까지 꽉 채우는 기법이라 예전처럼 고르게 올린다.
+            // 틴트립 (2026-11-20 원장님): 윗입술 · 아랫입술이 맞닿는 선이 가장 진하고 바깥 경계로 갈수록 연해진다.
+            // 입 다문 선을 굵게 그어 크게 흐린 판을 만들어, 그 판만큼만 색을 진하게 올린다.
+            // (2026-11-21 원장님) 예전에는 입 다문 선을 굵게 그어 흐린 띠로 진하기를 정해, 띠 가장자리에
+            // 진하고 옅은 경계가 줄처럼 보였다. 이제는 두 입술이 맞닿는 선의 '정 가운데' 를 가장 진하게 두고,
+            // 입술 모양을 따라 — 세로로는 맞닿는 선 → 바깥 경계, 가로로는 가운데 → 입꼬리 — 고르게 옅어진다.
+            if (currentTech === 'tint_lip') {
+                layTint(0.10);
+                const gm = tintGradMask(curves, w, h);
+                if (gm) {
+                    offCtx.save();
+                    offCtx.globalCompositeOperation = 'destination-in';
+                    offCtx.drawImage(gm.canvas, gm.x, gm.y);
+                    offCtx.restore();
+                    offCtx.save();          // 판 밖(입술 밖)은 비운다
+                    offCtx.globalCompositeOperation = 'destination-out';
+                    offCtx.fillStyle = '#000';
+                    offCtx.fillRect(0, 0, w, gm.y); offCtx.fillRect(0, gm.y + gm.canvas.height, w, h);
+                    offCtx.fillRect(0, gm.y, gm.x, gm.canvas.height); offCtx.fillRect(gm.x + gm.canvas.width, gm.y, w, gm.canvas.height);
+                    offCtx.restore();
+                }
+                layTint(1.1);
+                layTint(0.45);
+            } else if (currentTech !== 'full_lip') {
+                const grad = false;
+                layTint(grad ? 0.2 : 0.36);
+                const bb = lipBounds(curves);
+                const mk = wetBuffer('mask', w, h);
+                mk.ctx.clearRect(0, 0, w, h);
+                mk.ctx.fillStyle = '#fff';
+                [closedUpper, closedLower].forEach(function (lp) { tracePath(mk.ctx, lp, 0, 0); mk.ctx.fill(); });
+                offCtx.save();
+                offCtx.globalCompositeOperation = 'destination-in';
+                offCtx.filter = 'blur(' + Math.max(2, bb.h * (grad ? 0.17 : 0.12)).toFixed(1) + 'px)';
+                offCtx.drawImage(mk.canvas, 0, 0);
+                offCtx.restore();
+                layTint(grad ? 0.92 : 0.64);
+            } else {
+                layTint(1);
+            }
+            targetCtx.globalAlpha = 1;
             targetCtx.restore();
 
             // 3. 탕후루 광택
-            if (gloss > 0) {
-                const { canvas: hCanvas, ctx: hCtx } = getBufferCanvas('gloss', w, h);
-                renderIntelligentLipGloss(hCtx, w, h, curves, gloss);
-
-                targetCtx.save();
-                targetCtx.drawImage(hCanvas, 0, 0);
-                targetCtx.restore();
-            }
+            try { renderLipRelief(targetCtx, w, h, curves); } catch (e) { /* 명암을 못 새겨도 색은 그대로 */ }
+            if (gloss > 0) renderWetGloss(targetCtx, w, h, curves, gloss);
         }
 
         // 캔버스 렌더링
@@ -966,7 +1489,7 @@
                 const n = pts.length;
                 for (let i = 0; i < n; i += 2) {
                     const t = n > 1 ? i / (n - 1) : 0;
-                    const d = amount ? amount * Math.sin(t * Math.PI) * (h / 600) : 0;
+                    const d = amount ? amount * (sign < 0 ? overTopWeight(t) : Math.sin(t * Math.PI)) * (h / 600) : 0;
                     out.push([pts[i][0], pts[i][1], 0, sign * d]);
                 }
                 if (n > 1 && (n - 1) % 2 !== 0) {          // 끝점(입꼬리)은 꼭 넣는다
@@ -1128,6 +1651,251 @@
             return warpCache.canvas ? warpCache : null;
         }
 
+        /**
+         * 원래 입술 자리를 둘레 피부로 메운 조각 (투명도 = 메운 정도).
+         * 덮는 자리 = 인식한 원래 입술 ∪ 지금 디자인 입술(볼륨으로 넓힌 자리) — 입 다문 선(안쪽 입술선)은 남긴다.
+         * 피부색은 바깥 피부에서 끌어오고(밀고-당기기), 입술 주름 · 결은 비율로 남겨 매끈한 스티커처럼 보이지 않게 한다.
+         */
+        /** 한 장(0~1) 상자 평균 */
+        function boxBlur1(src2, bw, bh, r) {
+            const N = bw * bh, t = new Float32Array(N), o = new Float32Array(N);
+            for (let y = 0; y < bh; y++) { let a = 0; for (let x = -r; x <= r; x++) a += src2[y * bw + Math.max(0, Math.min(bw - 1, x))];
+                for (let x = 0; x < bw; x++) { t[y * bw + x] = a / (2 * r + 1); a += src2[y * bw + Math.min(bw - 1, x + r + 1)] - src2[y * bw + Math.max(0, x - r)]; } }
+            for (let x = 0; x < bw; x++) { let a = 0; for (let y = -r; y <= r; y++) a += t[Math.max(0, Math.min(bh - 1, y)) * bw + x];
+                for (let y = 0; y < bh; y++) { o[y * bw + x] = a / (2 * r + 1); a += t[Math.min(bh - 1, y + r + 1) * bw + x] - t[Math.max(0, y - r) * bw + x]; } }
+            return o;
+        }
+        /** RGBA 사진의 색 세 칸 상자 평균 → Float32 (N*3) */
+        function boxBlur3(D, bw, bh, r) {
+            const N = bw * bh, out = new Float32Array(N * 3), ch = new Float32Array(N);
+            for (let c = 0; c < 3; c++) {
+                for (let i = 0; i < N; i++) ch[i] = D[i * 4 + c];
+                const b2 = boxBlur1(ch, bw, bh, r);
+                for (let i = 0; i < N; i++) out[i * 3 + c] = b2[i];
+            }
+            return out;
+        }
+        /** 덮지 않은 피부의 잔결 세기 (부드러운 밝기와의 차이 표준편차) — 메운 자리에 같은 세기의 결을 다시 얹는다 */
+        function skinGrain(D, Dl, A, N) {
+            let ss = 0, n = 0;
+            for (let i = 0; i < N; i += 2) {
+                if (A[i] > 0.001) continue;
+                const d = (0.299 * D[i * 4] + 0.587 * D[i * 4 + 1] + 0.114 * D[i * 4 + 2]) - (0.299 * Dl[i * 3] + 0.587 * Dl[i * 3 + 1] + 0.114 * Dl[i * 3 + 2]);
+                ss += d * d; n++;
+            }
+            return n ? Math.min(7, Math.sqrt(ss / n)) : 2;
+        }
+        function grainNoise(seed0) {
+            let seed = seed0 || 98765;
+            return function () { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff - 0.5; };
+        }
+        /** 밀고-당기기 채움: A 가 thr 보다 작은(덮지 않는) 픽셀만 재료로 안쪽을 채운 색 (N*4) */
+        function pushPullFill(D, A, bw, bh, thr) {
+            const N = bw * bh, lv = [];
+            let cw = bw, ch = bh;
+            const C0 = new Float32Array(N * 4);
+            for (let i = 0; i < N; i++) {
+                const k = A[i] > thr ? 0 : 1;
+                C0[i * 4] = D[i * 4] * k; C0[i * 4 + 1] = D[i * 4 + 1] * k; C0[i * 4 + 2] = D[i * 4 + 2] * k; C0[i * 4 + 3] = k;
+            }
+            lv.push({ c: C0, w: cw, h: ch });
+            while (cw > 1 || ch > 1) {
+                const nw = Math.max(1, Math.ceil(cw / 2)), nh = Math.max(1, Math.ceil(ch / 2));
+                const P = lv[lv.length - 1].c, Q = new Float32Array(nw * nh * 4);
+                for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+                    const i = (y * cw + x) * 4, o = ((y >> 1) * nw + (x >> 1)) * 4;
+                    Q[o] += P[i]; Q[o + 1] += P[i + 1]; Q[o + 2] += P[i + 2]; Q[o + 3] += P[i + 3];
+                }
+                lv.push({ c: Q, w: nw, h: nh });
+                cw = nw; ch = nh;
+            }
+            { const T = lv[lv.length - 1];
+              for (let i = 0; i < T.w * T.h; i++) { const wt = T.c[i * 4 + 3]; if (wt > 0) for (let k = 0; k < 3; k++) T.c[i * 4 + k] /= wt; T.c[i * 4 + 3] = 1; } }
+            for (let L = lv.length - 2; L >= 0; L--) {
+                const F = lv[L], U = lv[L + 1];
+                for (let y = 0; y < F.h; y++) for (let x = 0; x < F.w; x++) {
+                    const i = (y * F.w + x) * 4, wt = F.c[i + 3];
+                    const own = wt > 0 ? 1 / wt : 0, t = Math.min(1, wt);
+                    const ux = Math.max(0, Math.min(U.w - 1, (x + 0.5) / 2 - 0.5)), uy = Math.max(0, Math.min(U.h - 1, (y + 0.5) / 2 - 0.5));
+                    const xa = Math.floor(ux), ya = Math.floor(uy), xb = Math.min(U.w - 1, xa + 1), yb = Math.min(U.h - 1, ya + 1);
+                    const fx = ux - xa, fy = uy - ya;
+                    const o00 = (ya * U.w + xa) * 4, o10 = (ya * U.w + xb) * 4, o01 = (yb * U.w + xa) * 4, o11 = (yb * U.w + xb) * 4;
+                    for (let k = 0; k < 3; k++) {
+                        const upv = (U.c[o00 + k] * (1 - fx) + U.c[o10 + k] * fx) * (1 - fy) + (U.c[o01 + k] * (1 - fx) + U.c[o11 + k] * fx) * fy;
+                        F.c[i + k] = F.c[i + k] * own * t + upv * (1 - t);
+                    }
+                    F.c[i + 3] = 1;
+                }
+            }
+            return lv[0].c;
+        }
+
+        /* ── 🩹 입술 경계 지우기 붓 (2026-10-30 원장님) ──────────────────
+         * 기존 입술 진하기를 낮춰도 남는 입술선 · 그늘을 손가락으로 문질러 피부로 메운다.
+         * [x, y, r] 는 사진 픽셀 자리. 사진 층(photoLayer)에서만 고치고 '시술 전' 은 그대로. */
+        let lipHealMarks = [];
+        let lipHealMode = false, lipHealSize = 3, isLipHealing = false, lipHealCursor = null;
+        const LIP_HEAL_R = [0, 0.025, 0.04, 0.06, 0.09, 0.13];     // 원래 입술 폭 대비
+        function lipWidthPx() {
+            const pts = (upperRawPts || []).concat(lowerRawPts || []);
+            if (pts.length < 2) return canvas.width * 0.25;
+            let a = Infinity, b = -Infinity;
+            pts.forEach(function (q) { if (q[0] < a) a = q[0]; if (q[0] > b) b = q[0]; });
+            return Math.max(40, b - a);
+        }
+        function lipHealAt(pos) {
+            const r = (LIP_HEAL_R[lipHealSize] || 0.06) * lipWidthPx();
+            const last = lipHealMarks[lipHealMarks.length - 1];
+            if (!last || Math.hypot(last[0] - pos.x, last[1] - pos.y) > r / 3) {
+                lipHealMarks.push([Math.round(pos.x * 10) / 10, Math.round(pos.y * 10) / 10, Math.round(r * 10) / 10]);
+            }
+            lipHealCursor = { x: pos.x, y: pos.y, r: r };
+            requestRender();
+        }
+        /** 붓 자국을 사진 층 g(사진 좌표) 위에서 피부로 메운다 */
+        function applyLipHeal(g, W, H, marks) {
+            let x0 = W, y0 = H, x1 = 0, y1 = 0;
+            marks.forEach(function (m) { x0 = Math.min(x0, m[0] - m[2]); y0 = Math.min(y0, m[1] - m[2]); x1 = Math.max(x1, m[0] + m[2]); y1 = Math.max(y1, m[1] + m[2]); });
+            const mg = 14;
+            x0 = Math.max(0, Math.floor(x0 - mg)); y0 = Math.max(0, Math.floor(y0 - mg));
+            x1 = Math.min(W, Math.ceil(x1 + mg)); y1 = Math.min(H, Math.ceil(y1 + mg));
+            const bw = x1 - x0, bh = y1 - y0;
+            if (bw < 2 || bh < 2) return;
+            const im = g.getImageData(x0, y0, bw, bh), D = im.data, N = bw * bh;
+            const A = new Float32Array(N);
+            let rs = 0;
+            marks.forEach(function (m) {
+                rs += m[2];
+                const cx = m[0] - x0, cy = m[1] - y0, r = m[2];
+                for (let y = Math.max(0, Math.floor(cy - r)); y <= Math.min(bh - 1, Math.ceil(cy + r)); y++)
+                    for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(bw - 1, Math.ceil(cx + r)); x++) {
+                        const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+                        if (d >= r) continue;
+                        const a = d < r * 0.6 ? 1 : (r - d) / (r * 0.4);
+                        if (a > A[y * bw + x]) A[y * bw + x] = a;
+                    }
+            });
+            const Fc = pushPullFill(D, A, bw, bh, 0.001);
+            const Dl = boxBlur3(D, bw, bh, Math.max(2, Math.round(rs / marks.length * 0.35)));
+            const gr = skinGrain(D, Dl, A, N), rnd = grainNoise(x0 * 7 + y0);
+            for (let i = 0; i < N; i++) {
+                const a = A[i];
+                if (a <= 0) continue;
+                const nz = gr * rnd() * 1.4;
+                const lD = 0.299 * D[i * 4] + 0.587 * D[i * 4 + 1] + 0.114 * D[i * 4 + 2];
+                const lL = 0.299 * Dl[i * 3] + 0.587 * Dl[i * 3 + 1] + 0.114 * Dl[i * 3 + 2];
+                const det = Math.max(0.85, Math.min(1.15, lD / Math.max(1, lL)));
+                for (let c = 0; c < 3; c++) {
+                    const v = Fc[i * 4 + c] * (1 + (det - 1) * 0.35) + nz;
+                    D[i * 4 + c] = Math.max(0, Math.min(255, D[i * 4 + c] * (1 - a) + v * a));
+                }
+            }
+            g.putImageData(im, x0, y0);
+        }
+        /** 사진 층: 사진 + 부풀린 조각 + 기존 입술 진하기 + 경계 지우기 (사진 좌표, 값이 그대로면 다시 만들지 않는다) */
+        let photoLayerCache = { key: '', canvas: null };
+        function photoLayer(w, h, src, patch, curves) {
+            let piece = null;
+            if (natLip < 100) { try { piece = natLipPiece(w, h, curves, patch, src); } catch (e) { piece = null; } }
+            const lm = lipHealMarks[lipHealMarks.length - 1];
+            const key = [w, h, src && (src.src || '').length, patch ? warpCache.key : '', natLip, piece ? natLipCache.key : '',
+                         lipHealMarks.length, lm ? lm.join(',') : ''].join('|');
+            if (photoLayerCache.key === key && photoLayerCache.canvas) return photoLayerCache.canvas;
+            const c = photoLayerCache.canvas || document.createElement('canvas');
+            if (c.width !== w) c.width = w;
+            if (c.height !== h) c.height = h;
+            const g = c.getContext('2d', { willReadFrequently: true });
+            g.clearRect(0, 0, w, h);
+            if (src) g.drawImage(src, 0, 0, w, h);
+            if (patch && patch.canvas) g.drawImage(patch.canvas, patch.x, patch.y);
+            if (piece) { g.globalAlpha = 1 - natLip / 100; g.drawImage(piece.canvas, piece.x, piece.y); g.globalAlpha = 1; }
+            if (lipHealMarks.length) { try { applyLipHeal(g, w, h, lipHealMarks); } catch (e) { console.warn('입술 경계 지우기 실패', e); } }
+            photoLayerCache = { key: key, canvas: c };
+            return c;
+        }
+
+        let natLipCache = { key: '', piece: null };
+        function natLipPiece(w, h, curves, patch, src) {
+            const up = curves.closedUpperLoop || [], lo = curves.closedLowerLoop || [];
+            const outer = (upperRawPts || []).concat((lowerRawPts || []).slice().reverse());
+            const all = outer.concat(up, lo);
+            if (all.length < 6) return null;
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            all.forEach(function (q) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; });
+            const lw = Math.max(20, x1 - x0), pad = Math.round(lw * 0.18);
+            x0 = Math.max(0, Math.floor(x0 - pad)); y0 = Math.max(0, Math.floor(y0 - pad));
+            x1 = Math.min(w, Math.ceil(x1 + pad)); y1 = Math.min(h, Math.ceil(y1 + pad));
+            const bw = x1 - x0, bh = y1 - y0;
+            if (bw < 8 || bh < 8) return null;
+            const sig = (pts) => pts.length ? [pts[0], pts[pts.length >> 1], pts[pts.length - 1]].map(q => Math.round(q[0]) + ',' + Math.round(q[1])).join(';') : '';
+            const key = [x0, y0, bw, bh, sig(up), sig(lo), patch ? warpCache.key : '', src && (src.src || '').length].join('|');
+            if (natLipCache.key === key) return natLipCache.piece;
+
+            // 1) 바탕: 지금 그리는 사진(+부풀린 조각) 그대로
+            const pc = document.createElement('canvas'); pc.width = bw; pc.height = bh;
+            const px = pc.getContext('2d', { willReadFrequently: true });
+            px.translate(-x0, -y0);
+            if (src) px.drawImage(src, 0, 0, w, h);
+            if (patch && patch.canvas) px.drawImage(patch.canvas, patch.x, patch.y);
+            px.setTransform(1, 0, 0, 1, 0, 0);
+            const im = px.getImageData(0, 0, bw, bh), D = im.data, N = bw * bh;
+
+            // 2) 덮을 자리 (원래 입술 ∪ 디자인 입술, 테두리 조금 넓혀서) — 안쪽 입술선은 뺀다
+            const mc = document.createElement('canvas'); mc.width = bw; mc.height = bh;
+            const mx = mc.getContext('2d', { willReadFrequently: true });
+            mx.translate(-x0, -y0);
+            mx.fillStyle = '#fff'; mx.strokeStyle = '#fff'; mx.lineJoin = 'round';
+            mx.lineWidth = Math.max(3, lw * 0.07);
+            [outer, up, lo].forEach(function (poly) {
+                if (poly.length < 3) return;
+                mx.beginPath(); mx.moveTo(poly[0][0], poly[0][1]);
+                for (let i = 1; i < poly.length; i++) mx.lineTo(poly[i][0], poly[i][1]);
+                mx.closePath(); mx.fill(); mx.stroke();
+            });
+            const ui = upperInnerRawPts || [], li = lowerInnerRawPts || [];
+            if (ui.length > 2 && li.length > 2) {
+                mx.globalCompositeOperation = 'destination-out';
+                const inner = ui.concat(li.slice().reverse());
+                mx.beginPath(); mx.moveTo(inner[0][0], inner[0][1]);
+                for (let i = 1; i < inner.length; i++) mx.lineTo(inner[i][0], inner[i][1]);
+                mx.closePath(); mx.fill();
+                mx.globalCompositeOperation = 'source-over';
+            }
+            const md = mx.getImageData(0, 0, bw, bh).data;
+            // 가장자리를 부드럽게 (상자 평균 두 번)
+            let A = new Float32Array(N);
+            for (let i = 0; i < N; i++) A[i] = md[i * 4 + 3] / 255;
+            const fr = Math.max(1, Math.round(lw * 0.02));
+            A = boxBlur1(boxBlur1(A, bw, bh, fr), bw, bh, fr);
+
+            // 3) 바깥 피부에서 안쪽으로 채운다 (밀고-당기기)
+            const Fc = pushPullFill(D, A, bw, bh, 0.02);
+            // 4) 덮는 판 안쪽 깊이 (가장자리 0 → 안쪽 1). 경계 근처는 결을 남기지 않고 완전히 피부로 —
+            //    남겨 두면 원래 입술선 · 그늘이 '결' 로 남아 경계가 비쳤다 (2026-10-30 원장님 사진).
+            const er = Math.max(2, Math.round(lw * 0.045));
+            const deep = boxBlur1(boxBlur1(A, bw, bh, er), bw, bh, er);
+            const Dl = boxBlur3(D, bw, bh, Math.max(2, Math.round((y1 - y0) * 0.08)));
+            const out = px.createImageData(bw, bh), O = out.data;
+            // 메운 자리가 매끈해 보이지 않게 둘레 피부와 같은 세기의 고운 결을 얹는다
+            const gr = skinGrain(D, Dl, A, N), rnd = grainNoise(x0 * 7 + y0);
+            for (let i = 0; i < N; i++) {
+                const a = A[i];
+                if (a <= 0.002) continue;
+                const nz = gr * rnd() * 1.6;
+                // 입술 주름은 밝기 비율로만 조금 남긴다 (반짝이는 광택 · 진한 선은 눌러서)
+                const lD = 0.299 * D[i * 4] + 0.587 * D[i * 4 + 1] + 0.114 * D[i * 4 + 2];
+                const lL = 0.299 * Dl[i * 3] + 0.587 * Dl[i * 3 + 1] + 0.114 * Dl[i * 3 + 2];
+                const det = Math.max(0.9, Math.min(1.08, lD / Math.max(1, lL)));   // 광택(밝은 쪽)은 더 눌러 둔다
+                const inner = Math.max(0, Math.min(1, (deep[i] - 0.8) / 0.2));
+                const k = 0.35 * inner;
+                for (let c = 0; c < 3; c++) O[i * 4 + c] = Math.max(0, Math.min(255, Fc[i * 4 + c] * (1 + (det - 1) * k) + nz * (1 - k)));
+                O[i * 4 + 3] = Math.round(Math.min(1, a) * 255);
+            }
+            px.putImageData(out, 0, 0);
+            natLipCache = { key: key, piece: { canvas: pc, x: x0, y: y0 } };
+            return natLipCache.piece;
+        }
+
         function renderCanvas() {
             const w = canvas.width || CFG.img_w;
             const h = canvas.height || CFG.img_h;
@@ -1136,11 +1904,16 @@
             const zoomF = curImgZoom / 100.0;
 
             /** @param useOrig 맨얼굴을 그린다 ('시술 전' 과 비교의 왼쪽) */
-            function drawPhoto(targetCtx, patch, useOrig) {
+            function drawPhoto(targetCtx, patch, useOrig, curvesForFade) {
                 try {
                     const src = useOrig
                         ? (origImg.complete && origImg.naturalWidth > 0 ? origImg : bgImg)
                         : (captureBg || bgImg);
+                    // 기존 입술 진하기 · 경계 지우기가 걸려 있으면 사진 층 한 장으로 (사진 좌표에서 미리 고쳐 둔 것)
+                    if (!useOrig && curvesForFade && (natLip < 100 || lipHealMarks.length) && src && (src.complete || src.naturalWidth > 0)) {
+                        targetCtx.drawImage(photoLayer(w, h, src, patch, curvesForFade), 0, 0, w, h);
+                        return;
+                    }
                     if (src && (src.complete || src.naturalWidth > 0)) {
                         targetCtx.drawImage(src, 0, 0, w, h);
                     }
@@ -1172,7 +1945,7 @@
 
             // 곡선을 먼저 구한다. 사진을 얼마나 부풀릴지가 곡선의 변위에서 나온다.
             const curves = getTransformedCurves();
-            drawPhoto(aCtx, getWarpPatch(w, h, curves));
+            drawPhoto(aCtx, getWarpPatch(w, h, curves), false, curves);
             const {
                 closedUpperLoop, closedLowerLoop
             } = curves;
@@ -1228,20 +2001,20 @@
             const targetLip = isDraggingLip ? activeDragMode : (hoveredLip || selectedLip);
             let curBox = null;
             let curLabel = "";
-            let curStroke = "rgba(255, 215, 0, 0.9)";
+            let curStroke = "rgba(201, 154, 114, 0.9)";
 
             if (targetLip === 'upper') {
                 curBox = upperBbox;
-                curLabel = "💋 윗입술 이동 (드래그)";
-                curStroke = "#FFD700";
+                curLabel = "윗입술 이동 (드래그)";
+                curStroke = "#C99A72";
             } else if (targetLip === 'lower') {
                 curBox = lowerBbox;
-                curLabel = "🌓 아랫입술 이동 (드래그)";
-                curStroke = "#FFD700";
+                curLabel = "아랫입술 이동 (드래그)";
+                curStroke = "#C99A72";
             } else if (targetLip === 'both') {
                 curBox = totalBbox;
-                curLabel = "🔗 전체 입술 함께 이동";
-                curStroke = "#D4AF37";
+                curLabel = "전체 입술 함께 이동";
+                curStroke = "#C99A72";
             }
 
             if (curBox && (hoveredLip || isDraggingLip || selectedLip)) {
@@ -1276,7 +2049,8 @@
             // 4. 뷰 모드 합성 (After vs Split)
             if (viewMode === 'after') {
                 ctx.drawImage(afterCanvas, 0, 0);
-            } else if (viewMode === 'split') {
+                drawLipHealCursor();
+            } else if (viewMode === 'split' || viewMode === 'ab') {
                 const splitX = Math.round(w * splitRatio);
                 
                 // 좌측: Before
@@ -1288,7 +2062,8 @@
                 ctx.translate(w / 2.0 + curImgPanX, h / 2.0 + curImgPanY);
                 ctx.scale(zoomF, zoomF);
                 ctx.translate(-w / 2.0, -h / 2.0);
-                drawPhoto(ctx, null, true);       // 비교 왼쪽 = 맨얼굴
+                if (viewMode === 'ab' && abSnapA) ctx.drawImage(abSnapA, 0, 0, w, h);   // A ↔ B: 왼쪽 = 고정한 A
+                else drawPhoto(ctx, null, true);       // 비교 왼쪽 = 맨얼굴
                 ctx.restore();
                 ctx.restore();
 
@@ -1342,6 +2117,27 @@
             }
         }
 
+        /** 문지르는 동안 붓 크기 동그라미 (사진 좌표 → 화면) */
+        function drawLipHealCursor() {
+            if (!isLipHealing || !lipHealCursor) return;
+            const z = curImgZoom / 100, w = canvas.width, h = canvas.height;
+            const sx = (lipHealCursor.x - w / 2) * z + w / 2 + curImgPanX, sy = (lipHealCursor.y - h / 2) * z + h / 2 + curImgPanY;
+            const px = canvasPxPerCss();
+            ctx.save();
+            ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 1.5 * px; ctx.setLineDash([4 * px, 3 * px]);
+            ctx.beginPath(); ctx.arc(sx, sy, lipHealCursor.r * z, 0, Math.PI * 2); ctx.stroke();
+            ctx.restore();
+        }
+        function updateLipHealUi() {
+            document.querySelectorAll('.btn-lip-heal').forEach(function (b) {
+                b.classList.toggle('is-on', lipHealMode);
+                b.textContent = lipHealMode ? '🩹 경계 지우기 켜짐 (누르면 끄기)' : '🩹 입술 경계 지우기';
+            });
+            const c = document.getElementById('btnLipHealClear');
+            if (c) c.disabled = !lipHealMarks.length;
+            canvas.classList.toggle('erase-on', lipHealMode);
+        }
+
         /** 화면 1px 이 캔버스 몇 px 인지 (캔버스는 사진 해상도, 화면엔 줄여 보인다) */
         function canvasPxPerCss() {
             try {
@@ -1369,7 +2165,7 @@
         }
         // 시트를 여닫거나 화면을 돌리면 보이는 높이가 바뀐다 — 비교 중이면 손잡이를 다시 그린다
         (function () {
-            const again = () => { if (viewMode === 'split') requestRender(); };
+            const again = () => { if (viewMode === 'split' || viewMode === 'ab') requestRender(); };
             window.addEventListener('resize', again);
             if (typeof ResizeObserver === 'function') {
                 setTimeout(() => {
@@ -1458,12 +2254,19 @@
             const pos = getCanvasPos(clientX, clientY);
 
             // 1. 스플릿 바 드래그 (정확한 캔버스 화면 픽셀 기준)
-            if (viewMode === 'split') {
+            if ((viewMode === 'split' || viewMode === 'ab')) {
                 const splitX = canvas.width * splitRatio;
                 if (Math.abs(raw.x - splitX) <= 45) {
                     isDraggingSplit = true;
                     return;
                 }
+            }
+
+            if (lipHealMode) {
+                pushUndo();
+                isLipHealing = true;
+                lipHealAt(pos);
+                return;
             }
 
             const { closedUpperLoop, closedLowerLoop } = getTransformedCurves();
@@ -1498,7 +2301,7 @@
                 selectedLip = null;
                 hoveredLip = null;
                 activeDragMode = null;
-                canvas.style.cursor = (viewMode === 'split' && Math.abs(raw.x - canvas.width * splitRatio) <= 45) ? 'ew-resize' : 'default';
+                canvas.style.cursor = ((viewMode === 'split' || viewMode === 'ab') && Math.abs(raw.x - canvas.width * splitRatio) <= 45) ? 'ew-resize' : 'default';
                 requestRender();
                 return;
             }
@@ -1508,6 +2311,7 @@
             const raw = getCanvasRawPos(clientX, clientY);
             const pos = getCanvasPos(clientX, clientY);
 
+            if (isLipHealing) { lipHealAt(pos); return; }
             // 1. 스플릿 바 드래그 (정확한 캔버스 화면 픽셀 기준)
             if (isDraggingSplit) {
                 splitRatio = Math.max(0.02, Math.min(0.98, raw.x / canvas.width));
@@ -1550,7 +2354,7 @@
                 canvas.style.cursor = 'move';
             } else {
                 hoveredLip = null;
-                if (viewMode === 'split' && Math.abs(raw.x - canvas.width * splitRatio) <= 45) {
+                if ((viewMode === 'split' || viewMode === 'ab') && Math.abs(raw.x - canvas.width * splitRatio) <= 45) {
                     canvas.style.cursor = 'ew-resize';
                 } else {
                     canvas.style.cursor = 'default';
@@ -1563,6 +2367,7 @@
         }
 
         function handleEnd() {
+            if (isLipHealing) { isLipHealing = false; lipHealCursor = null; updateLipHealUi(); }
             if (isDraggingLip) {
                 pushUndo();
             }
@@ -1744,6 +2549,7 @@
         // 👁️ 뷰 모드 버튼
         function setViewMode(mode) {
             viewMode = mode;
+            if (window.__blViewChanged) { try { window.__blViewChanged(mode); } catch (e) {} }
             document.getElementById('btnViewBefore').classList.toggle('active', mode === 'before');
             document.getElementById('btnViewAfter').classList.toggle('active', mode === 'after');
             document.getElementById('btnViewSplit').classList.toggle('active', mode === 'split');
@@ -1752,6 +2558,35 @@
         document.getElementById('btnViewBefore').addEventListener('click', () => setViewMode('before'));
         document.getElementById('btnViewAfter').addEventListener('click', () => setViewMode('after'));
         document.getElementById('btnViewSplit').addEventListener('click', () => setViewMode('split'));
+        window.__blSetView = setViewMode;
+        window.__blSetA = function (c) { abSnapA = c; requestRender(); };
+        /** 기법 A ↔ B 비교용: 지금 입술을 확대 · 이동 · 선택 상자 없이 그린 사본 */
+        window.__blSnap = function () {
+            const pz = curImgZoom, px = curImgPanX, py = curImgPanY, pv = viewMode,
+                  ph = hoveredLip, ps = selectedLip, pk = warpCache.key;
+            try {
+                curImgZoom = 100; curImgPanX = 0; curImgPanY = 0; viewMode = 'after';
+                hoveredLip = null; selectedLip = null; warpCache.key = '';
+                renderCanvas();
+                const c = document.createElement('canvas');
+                c.width = canvas.width; c.height = canvas.height;
+                c.getContext('2d').drawImage(canvas, 0, 0);
+                return c;
+            } catch (e) {
+                return null;
+            } finally {
+                curImgZoom = pz; curImgPanX = px; curImgPanY = py; viewMode = pv;
+                hoveredLip = ph; selectedLip = ps; warpCache.key = '';
+                renderCanvas();
+            }
+        };
+        /** 지금 기법 이름 — 기법 · 색 */
+        window.__blTech = function () {
+            const t = document.querySelector('.tech-btn.active');
+            const c = document.querySelector('.color-chip.active[data-color]');
+            if (pigLayers.length) return pigLabel();
+            return [t ? t.textContent.trim() : '', c ? c.textContent.trim() : ''].filter(Boolean).join(' · ') || '입술 디자인';
+        };
 
         // ✨ 입술 가이드 재추출 & 원위치 리셋 버튼
         const btnExtract = document.getElementById('btnExtractLips');
@@ -1771,7 +2606,7 @@
                 applyPreset('default');
                 syncSliders();
                 renderCanvas();
-                showToast('🔄 입술 가이드가 고객 입술 본래 위치로 원위치되었습니다!');
+                showToast('🔄 입술 가이드가 고객 입술 본래 위치로 원위치되었습니다');
             });
         }
 
@@ -1876,93 +2711,93 @@
             document.getElementById('valGlobalWidth').textContent = Math.round(globalWidth) + '%';
 
             document.getElementById('rngUpperY').value = upperOffsetY;
-            document.getElementById('valUpperY').textContent = Math.round(upperOffsetY) + 'px';
+            document.getElementById('valUpperY').textContent = fmtPx(upperOffsetY) + 'px';
             document.getElementById('rngUpperX').value = upperOffsetX;
-            document.getElementById('valUpperX').textContent = Math.round(upperOffsetX) + 'px';
+            document.getElementById('valUpperX').textContent = fmtPx(upperOffsetX) + 'px';
             document.getElementById('rngUpperWidth').value = upperWidth;
             document.getElementById('valUpperWidth').textContent = Math.round(upperWidth) + '%';
 
             document.getElementById('rngLowerY').value = lowerOffsetY;
-            document.getElementById('valLowerY').textContent = Math.round(lowerOffsetY) + 'px';
+            document.getElementById('valLowerY').textContent = fmtPx(lowerOffsetY) + 'px';
             document.getElementById('rngLowerX').value = lowerOffsetX;
-            document.getElementById('valLowerX').textContent = Math.round(lowerOffsetX) + 'px';
+            document.getElementById('valLowerX').textContent = fmtPx(lowerOffsetX) + 'px';
             document.getElementById('rngLowerWidth').value = lowerWidth;
             document.getElementById('valLowerWidth').textContent = Math.round(lowerWidth) + '%';
 
             // 1. 윗입술 상부
             document.getElementById('rngUpperTopOver').value = upperTopOver;
-            document.getElementById('valUpperTopOver').textContent = Math.round(upperTopOver) + 'px';
+            document.getElementById('valUpperTopOver').textContent = fmtPx(upperTopOver) + 'px';
             document.getElementById('rngCornerOverU').value = cornerOverU;
-            document.getElementById('valCornerOverU').textContent = Math.round(cornerOverU) + 'px';
+            document.getElementById('valCornerOverU').textContent = fmtPx(cornerOverU) + 'px';
             document.getElementById('rngCornerOverL').value = cornerOverL;
-            document.getElementById('valCornerOverL').textContent = Math.round(cornerOverL) + 'px';
+            document.getElementById('valCornerOverL').textContent = fmtPx(cornerOverL) + 'px';
             document.getElementById('rngUpperTopPeakVol').value = upperTopPeakVol;
-            document.getElementById('valUpperTopPeakVol').textContent = Math.round(upperTopPeakVol) + 'px';
+            document.getElementById('valUpperTopPeakVol').textContent = fmtPx(upperTopPeakVol) + 'px';
             document.getElementById('rngPhiltrumRound').value = philtrumRound;
-            document.getElementById('valPhiltrumRound').textContent = Math.round(philtrumRound) + 'px';
+            document.getElementById('valPhiltrumRound').textContent = fmtPx(philtrumRound) + 'px';
             document.getElementById('rngPhiltrumDepth').value = philtrumDepth;
-            document.getElementById('valPhiltrumDepth').textContent = Math.round(philtrumDepth) + 'px';
+            document.getElementById('valPhiltrumDepth').textContent = fmtPx(philtrumDepth) + 'px';
             document.getElementById('rngPhiltrumWidth').value = philtrumWidth;
-            document.getElementById('valPhiltrumWidth').textContent = Math.round(philtrumWidth) + 'px';
+            document.getElementById('valPhiltrumWidth').textContent = fmtPx(philtrumWidth) + 'px';
             document.getElementById('rngUpperHeight').value = upperHeight;
             document.getElementById('valUpperHeight').textContent = Math.round(upperHeight) + '%';
 
             // 2. 윗입술 하부
             document.getElementById('rngUpperBottomFullRound').value = upperBottomFullRound;
-            document.getElementById('valUpperBottomFullRound').textContent = Math.round(upperBottomFullRound) + 'px';
+            document.getElementById('valUpperBottomFullRound').textContent = fmtPx(upperBottomFullRound) + 'px';
             document.getElementById('rngUpperBottomY').value = upperBottomY;
-            document.getElementById('valUpperBottomY').textContent = Math.round(upperBottomY) + 'px';
+            document.getElementById('valUpperBottomY').textContent = fmtPx(upperBottomY) + 'px';
             document.getElementById('rngUpperBottomCenterVol').value = upperBottomCenterVol;
-            document.getElementById('valUpperBottomCenterVol').textContent = Math.round(upperBottomCenterVol) + 'px';
+            document.getElementById('valUpperBottomCenterVol').textContent = fmtPx(upperBottomCenterVol) + 'px';
             document.getElementById('rngUpperBottomRound').value = upperBottomRound;
-            document.getElementById('valUpperBottomRound').textContent = Math.round(upperBottomRound) + 'px';
+            document.getElementById('valUpperBottomRound').textContent = fmtPx(upperBottomRound) + 'px';
             document.getElementById('rngUpperBottomSideVol').value = upperBottomSideVol;
-            document.getElementById('valUpperBottomSideVol').textContent = Math.round(upperBottomSideVol) + 'px';
+            document.getElementById('valUpperBottomSideVol').textContent = fmtPx(upperBottomSideVol) + 'px';
 
             // 3. 아랫입술 상부
             document.getElementById('rngLowerTopY').value = lowerTopY;
-            document.getElementById('valLowerTopY').textContent = Math.round(lowerTopY) + 'px';
+            document.getElementById('valLowerTopY').textContent = fmtPx(lowerTopY) + 'px';
             document.getElementById('rngLowerTopCenterVol').value = lowerTopCenterVol;
-            document.getElementById('valLowerTopCenterVol').textContent = Math.round(lowerTopCenterVol) + 'px';
+            document.getElementById('valLowerTopCenterVol').textContent = fmtPx(lowerTopCenterVol) + 'px';
             document.getElementById('rngLowerTopRound').value = lowerTopRound;
-            document.getElementById('valLowerTopRound').textContent = Math.round(lowerTopRound) + 'px';
+            document.getElementById('valLowerTopRound').textContent = fmtPx(lowerTopRound) + 'px';
             document.getElementById('rngLowerTopSideVol').value = lowerTopSideVol;
-            document.getElementById('valLowerTopSideVol').textContent = Math.round(lowerTopSideVol) + 'px';
+            document.getElementById('valLowerTopSideVol').textContent = fmtPx(lowerTopSideVol) + 'px';
 
             // 4. 아랫입술 하부
             document.getElementById('rngLowerBottomOver').value = lowerBottomOver;
-            document.getElementById('valLowerBottomOver').textContent = Math.round(lowerBottomOver) + 'px';
+            document.getElementById('valLowerBottomOver').textContent = fmtPx(lowerBottomOver) + 'px';
             document.getElementById('rngLowerBottomCenterVol').value = lowerBottomCenterVol;
-            document.getElementById('valLowerBottomCenterVol').textContent = Math.round(lowerBottomCenterVol) + 'px';
+            document.getElementById('valLowerBottomCenterVol').textContent = fmtPx(lowerBottomCenterVol) + 'px';
             document.getElementById('rngLowerBottomRound').value = lowerBottomRound;
-            document.getElementById('valLowerBottomRound').textContent = Math.round(lowerBottomRound) + 'px';
+            document.getElementById('valLowerBottomRound').textContent = fmtPx(lowerBottomRound) + 'px';
             document.getElementById('rngLowerHeight').value = lowerHeight;
             document.getElementById('valLowerHeight').textContent = Math.round(lowerHeight) + '%';
 
             // 윗입술 입꼬리 상하 조절
             document.getElementById('rngUpperLeftCorner').value = upperLeftCornerY;
-            document.getElementById('valUpperLeftCorner').textContent = Math.round(upperLeftCornerY) + 'px';
+            document.getElementById('valUpperLeftCorner').textContent = fmtPx(upperLeftCornerY) + 'px';
             document.getElementById('rngUpperRightCorner').value = upperRightCornerY;
-            document.getElementById('valUpperRightCorner').textContent = Math.round(upperRightCornerY) + 'px';
+            document.getElementById('valUpperRightCorner').textContent = fmtPx(upperRightCornerY) + 'px';
             syncSharpSliders();
 
             // 아랫입술 입꼬리 상하 조절
             document.getElementById('rngLowerLeftCorner').value = lowerLeftCornerY;
-            document.getElementById('valLowerLeftCorner').textContent = Math.round(lowerLeftCornerY) + 'px';
+            document.getElementById('valLowerLeftCorner').textContent = fmtPx(lowerLeftCornerY) + 'px';
             document.getElementById('rngLowerRightCorner').value = lowerRightCornerY;
-            document.getElementById('valLowerRightCorner').textContent = Math.round(lowerRightCornerY) + 'px';
+            document.getElementById('valLowerRightCorner').textContent = fmtPx(lowerRightCornerY) + 'px';
 
             // 윗입술 좌우 볼륨
             document.getElementById('rngUpperLeftVol').value = upperLeftVolume;
-            document.getElementById('valUpperLeftVol').textContent = Math.round(upperLeftVolume) + 'px';
+            document.getElementById('valUpperLeftVol').textContent = fmtPx(upperLeftVolume) + 'px';
             document.getElementById('rngUpperRightVol').value = upperRightVolume;
-            document.getElementById('valUpperRightVol').textContent = Math.round(upperRightVolume) + 'px';
+            document.getElementById('valUpperRightVol').textContent = fmtPx(upperRightVolume) + 'px';
 
             // 아랫입술 좌우 볼륨
             document.getElementById('rngLowerLeftVol').value = lowerLeftVolume;
-            document.getElementById('valLowerLeftVol').textContent = Math.round(lowerLeftVolume) + 'px';
+            document.getElementById('valLowerLeftVol').textContent = fmtPx(lowerLeftVolume) + 'px';
             document.getElementById('rngLowerRightVol').value = lowerRightVolume;
-            document.getElementById('valLowerRightVol').textContent = Math.round(lowerRightVolume) + 'px';
+            document.getElementById('valLowerRightVol').textContent = fmtPx(lowerRightVolume) + 'px';
 
             // 🎨 틴트 컬러 & 블러
             const elBlur = document.getElementById('rngBlur');
@@ -1983,13 +2818,16 @@
         }
 
         // 슬라이더 바인딩 헬퍼
+        /** px 값 표시 — 0.5 눈금이라 소수 한 자리까지 (2026-11-17: 변형 조절바 최대 5px) */
+        function fmtPx(v) { v = Math.round((+v || 0) * 10) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); }
+
         function bind(id, valId, suffix, callback) {
             const el = document.getElementById(id);
             const valEl = document.getElementById(valId);
             if (!el || !valEl) return;
             el.addEventListener('input', function() {
                 const v = parseFloat(this.value);
-                valEl.textContent = (suffix === 'px' && id === 'rngBlur' ? v : Math.round(v)) + suffix;
+                valEl.textContent = (suffix === 'px' ? (id === 'rngBlur' ? v : fmtPx(v)) : Math.round(v)) + suffix;
                 callback(v);
                 checkAutoExtract();
                 requestRender();
@@ -2203,30 +3041,324 @@
                 this.classList.add('active');
                 currentTech = this.getAttribute('data-tech');
                 if (currentTech === 'full_lip') blurVal = 0.5;
-                else if (currentTech === 'gradient_lip') blurVal = 6.0;
-                else if (currentTech === 'water_color') blurVal = 4.5;
-                else if (currentTech === 'velvet_lip') blurVal = 2.0;
+                else if (currentTech === 'tint_lip') blurVal = 4.5;
                 else blurVal = 3.5;
                 syncSliders();
                 requestRender();
             });
         });
+        // 빛 방향 조절바
+        (function () {
+            const r = document.getElementById('rngLight'), v = document.getElementById('valLight');
+            if (!r) return;
+            const dial = document.getElementById('lipLightDial'), sun = document.getElementById('lipLightSun');
+            const show = function () {
+                if (v) v.textContent = Math.round(glossAngle) + '°';
+                if (sun) sun.setAttribute('transform', 'rotate(' + glossAngle + ' 24 24)');
+            };
+            r.addEventListener('input', function () {
+                let a = parseFloat(this.value);
+                if (!isFinite(a)) a = 45;
+                if (a < 0) { a += 360; this.value = String(a); }       // 예전 저장값(-60 ~ 60)도 그대로 읽는다
+                glossAngle = a % 360;
+                show();
+                requestRender();
+            });
+            // 다이얼을 손가락으로 돌려도 된다 — 입술 가운데를 중심으로 빛이 오는 쪽을 가리킨다
+            if (dial) {
+                const turn = function (e) {
+                    const bb = dial.getBoundingClientRect();
+                    const p = e.touches ? e.touches[0] : e;
+                    const dx = p.clientX - (bb.left + bb.width / 2), dy = p.clientY - (bb.top + bb.height / 2);
+                    if (dx * dx + dy * dy < 4) return;
+                    let a = Math.round(Math.atan2(dx, -dy) * 180 / Math.PI / 5) * 5;
+                    if (a < 0) a += 360;
+                    r.value = String(a);
+                    r.dispatchEvent(new Event('input', { bubbles: true }));
+                };
+                let on = false;
+                dial.addEventListener('pointerdown', function (e) { on = true; try { dial.setPointerCapture(e.pointerId); } catch (x) { /* 없어도 된다 */ } turn(e); e.preventDefault(); });
+                dial.addEventListener('pointermove', function (e) { if (on) turn(e); });
+                dial.addEventListener('pointerup', function () { on = false; });
+                dial.addEventListener('pointercancel', function () { on = false; });
+            }
+            show();
+        })();
+        // 마무리: 매트(0) ~ 글로스(100) 조절바 — 색 · 모양은 그대로 두고 광택만 바꾼다
+        (function () {
+            const r = document.getElementById('rngGloss'), v = document.getElementById('valGloss');
+            if (!r) return;
+            r.addEventListener('input', function () {
+                gloss = parseFloat(this.value) || 0;
+                if (v) v.textContent = String(Math.round(gloss));
+                // 광택을 보려면 색이 채워져 있어야 한다
+                if (gloss > 0 && !fillTint) { const t = document.getElementById('btnToggleFillTint'); if (t) t.click(); }
+                rememberGloss();
+                requestRender();
+            });
+            syncFinish();
+        })();
         document.querySelectorAll('.color-chip').forEach(chip => {
             chip.addEventListener('click', function() {
                 document.querySelectorAll('.color-chip').forEach(c => c.classList.remove('active'));
                 this.classList.add('active');
                 currentColor = this.getAttribute('data-color');
                 document.getElementById('customColorPicker').value = currentColor;
+                pigClear();
+                recallGloss();
                 requestRender();
             });
         });
         document.getElementById('customColorPicker').addEventListener('input', function() {
             currentColor = this.value;
+            pigClear();
             requestRender();
         });
 
+        // ── 💧 색소 조색 — 퍼마블랜드 (2026-11-12 원장님 요청) ─────────────────────
+        // 어두운 입술을 원하는 색으로 만들려면 중화색 · 목표색을 겹쳐 올린다 (병치혼합).
+        // 색소를 최대 3가지까지 차례로 겹쳐 그 결과를 미리 본다. 먼저 고른 색이 아래에 깔린다.
+        // 색값은 판매처 제품 사진의 색을 눈으로 맞춘 것 — 참고용이다 (화면에도 그렇게 적는다).
+        const PIGMENTS = {
+            pb: [["필로우톡", "#B01840"], ["더스키 크림슨", "#9E1E28"], ["라즈베리", "#D21E5A"], ["러쉬핑크", "#E8287A"],
+                 ["레이디버그", "#F0203F"], ["바주카", "#F0508C"], ["배드걸", "#E0607A"], ["블러쉬드", "#D85040"],
+                 ["오렌지크러쉬", "#F0301A"], ["크림드핑크", "#F8CBC8"], ["파이어리 푸크시아", "#C81E96"], ["패션레드", "#E01818"],
+                 ["할리우드 펀치", "#8E1030"], ["헨파티", "#F04860"], ["애플리콧", "#F08A2A"]],
+            luxe: [["레드애플", "#D80F0F"], ["체리레드", "#D00A14"], ["로즈로얄", "#C8505A"], ["로즈우드", "#C03C50"],
+                   ["빈티지 마룬", "#701824"], ["부두아", "#8E1030"], ["크렌베리", "#8A0A0A"], ["빅토리안 로즈", "#B04A5E"],
+                   ["카디날", "#E8102A"], ["블로썸", "#C83C3C"], ["코튼 캔디", "#F8C0C0"], ["비비드코랄", "#F02E48"],
+                   ["오렌지 필", "#EE3A0A"], ["베리", "#7E1E48"], ["아멜리아 로즈", "#B84A5A"], ["헨나", "#B86450"],
+                   ["파머그래닛", "#A8083C"], ["헤이즈", "#4A2E1E"], ["라라", "#C8143A"], ["말로", "#D04E60"],
+                   ["포피", "#C80808"], ["조이", "#C40A0E"], ["글램", "#D43A82"], ["진", "#E84848"]],
+            mod: [["코튼 캔디", "#F8C0C0"], ["모드1", "#FCF650"], ["모드2", "#F49478"], ["모드3", "#F2A0B4"],
+                  ["베이스1", "#FFE000"], ["베이스2", "#FF8200"], ["베이스3", "#EE3A1E"], ["베이스4", "#C81432"]],
+        };
+        const PIG_MAX = 3;
+        let pigGroup = 'pb';
+        function pigLabel() { return pigLayers.map(function (l) { return l.name; }).join(' + '); }
+        window.__blPigLabel = pigLabel;
+        /** 겹친 결과색 (바탕 없이 색소끼리만 겹쳤을 때) */
+        function pigMixCss(layers) {
+            let r = 0, g = 0, b = 0, a = 0;
+            (layers || pigLayers).forEach(function (l) {
+                const c = hexToRgb(l.hex), la = l.a / 100;
+                r = c.r * la + r * (1 - la); g = c.g * la + g * (1 - la); b = c.b * la + b * (1 - la);
+                a = la + a * (1 - la);
+            });
+            if (a <= 0) return '';
+            return 'rgb(' + Math.round(r / a) + ',' + Math.round(g / a) + ',' + Math.round(b / a) + ')';
+        }
+        function pigRender() {
+            const list = document.getElementById('pigLayerList');
+            const grid = document.getElementById('pigGrid');
+            if (!list || !grid) return;
+            list.textContent = '';
+            pigLayers.forEach(function (l, i) {
+                const row = document.createElement('div');
+                row.className = 'ctrl-row pig-layer';
+                const lab = document.createElement('label');
+                const dot = document.createElement('i'); dot.className = 'pig-dot'; dot.style.background = l.hex;
+                const nm = document.createElement('b'); nm.textContent = (i + 1) + '. ' + l.name;
+                const val = document.createElement('span'); val.textContent = l.a + '%';
+                const del = document.createElement('button'); del.type = 'button'; del.className = 'pig-del';
+                del.setAttribute('aria-label', l.name + ' 빼기'); del.textContent = '빼기';
+                del.addEventListener('click', function () { pigLayers.splice(i, 1); pigChanged(); });
+                lab.appendChild(dot); lab.appendChild(nm); lab.appendChild(val); lab.appendChild(del);
+                const rng = document.createElement('input');
+                rng.type = 'range'; rng.min = '10'; rng.max = '100'; rng.step = '5'; rng.value = String(l.a);
+                rng.setAttribute('aria-label', l.name + ' 진하기');
+                rng.addEventListener('input', function () {
+                    l.a = parseFloat(this.value); val.textContent = l.a + '%';
+                    pigResult(); requestRender();
+                });
+                row.appendChild(lab); row.appendChild(rng);
+                list.appendChild(row);
+            });
+            if (!pigLayers.length) {
+                const empty = document.createElement('div');
+                empty.className = 'pig-empty';
+                empty.textContent = '아래에서 색소를 눌러 주세요';
+                list.appendChild(empty);
+            }
+            if (typeof pigFavRender === 'function') {
+                pigFavRender();
+                try { window.dispatchEvent(new CustomEvent('bl:pigfav')); } catch (e) {}
+            }
+            grid.textContent = '';
+            (PIGMENTS[pigGroup] || []).forEach(function (p) {
+                const at = pigLayers.findIndex(function (l) { return l.name === p[0] && l.hex === p[1]; });
+                const b = document.createElement('button');
+                b.type = 'button'; b.className = 'pig-chip' + (at >= 0 ? ' is-on' : '');
+                const dot = document.createElement('i'); dot.style.background = p[1];
+                if (at >= 0) dot.textContent = String(at + 1);
+                const nm = document.createElement('em'); nm.textContent = p[0];
+                b.appendChild(dot); b.appendChild(nm);
+                b.addEventListener('click', function () {
+                    const note = document.getElementById('pigNote');
+                    if (at >= 0) pigLayers.splice(at, 1);
+                    else if (pigLayers.length >= PIG_MAX) {
+                        if (note) { note.textContent = '최대 3가지까지 겹칠 수 있습니다. 하나를 빼고 다시 골라 주세요.'; note.classList.add('is-warn'); }
+                        return;
+                    } else pigLayers.push({ name: p[0], hex: p[1], a: pigLayers.length ? 60 : 100 });
+                    if (note) { note.textContent = '화면 색은 제품 사진을 바탕으로 맞춘 참고용입니다. 실제 발색은 피부 바탕색과 기법에 따라 달라집니다.'; note.classList.remove('is-warn'); }
+                    pigChanged();
+                });
+                grid.appendChild(b);
+            });
+            pigResult();
+        }
+        function pigResult() {
+            const dot = document.getElementById('pigResultDot'), txt = document.getElementById('pigResultTxt');
+            const clr = document.getElementById('btnPigClear');
+            if (dot) dot.style.background = pigMixCss() || 'transparent';
+            if (txt) txt.textContent = pigLayers.length ? ('겹친 결과 · ' + pigLayers.length + '가지') : '고른 색소 없음';
+            if (clr) clr.disabled = !pigLayers.length;
+            const fs = document.getElementById('btnPigFavSave');
+            if (fs) fs.disabled = !pigLayers.length;
+        }
+
+        // ── ⭐ 조색 즐겨찾기 (2026-11-17 원장님 요청) ──────────────────────────────
+        // 자주 쓰는 조합(색소 · 차례 · 진하기)을 기기에 담아 두고 한 번 눌러 바로 올린다.
+        // 편집 화면을 닫아도, 앱을 껐다 켜도 남는다 (이 기기 안에만).
+        const PIG_FAV_KEY = 'pmus.pigFavs';
+        const PIG_FAV_MAX = 30;
+        let pigFavs = [];
+        try {
+            const raw = JSON.parse(localStorage.getItem(PIG_FAV_KEY) || '[]');
+            if (Array.isArray(raw)) pigFavs = raw.filter(function (f) { return f && Array.isArray(f.layers) && f.layers.length; });
+        } catch (e) { pigFavs = []; }
+        function pigFavSig(layers) { return layers.map(function (l) { return l.name + '|' + l.hex + '|' + l.a; }).join(','); }
+        function pigFavStore() {
+            try { localStorage.setItem(PIG_FAV_KEY, JSON.stringify(pigFavs)); } catch (e) { /* 저장 못 하는 기기 — 이번에만 쓴다 */ }
+            pigFavRender();
+            try { window.dispatchEvent(new CustomEvent('bl:pigfav')); } catch (e) {}
+        }
+        function pigFavApply(i) {
+            const f = pigFavs[i];
+            if (!f) return;
+            pigLayers.length = 0;
+            f.layers.slice(0, PIG_MAX).forEach(function (l) { pigLayers.push({ name: l.name, hex: l.hex, a: l.a }); });
+            pigChanged();
+        }
+        function pigFavRender() {
+            const list = document.getElementById('pigFavList'), cnt = document.getElementById('pigFavCount');
+            if (!list) return;
+            list.textContent = '';
+            if (cnt) cnt.textContent = pigFavs.length ? (pigFavs.length + '개') : '';
+            if (!pigFavs.length) {
+                const empty = document.createElement('div');
+                empty.className = 'pig-empty';
+                empty.textContent = '색소를 겹친 뒤 「즐겨찾기에 담기」 를 누르면 여기에 모입니다';
+                list.appendChild(empty);
+                return;
+            }
+            const now = pigFavSig(pigLayers);
+            pigFavs.forEach(function (f, i) {
+                const row = document.createElement('div');
+                row.className = 'pig-favrow' + (pigFavSig(f.layers) === now ? ' is-on' : '');
+                const use = document.createElement('button');
+                use.type = 'button'; use.className = 'pig-favuse';
+                const dot = document.createElement('i'); dot.style.background = pigMixCss(f.layers);
+                const tx = document.createElement('span');
+                const nm = document.createElement('b'); nm.textContent = f.name;
+                const sub = document.createElement('em');
+                sub.textContent = f.layers.map(function (l) { return l.name + ' ' + l.a + '%'; }).join(' · ');
+                tx.appendChild(nm); tx.appendChild(sub);
+                use.appendChild(dot); use.appendChild(tx);
+                use.addEventListener('click', function () { pigFavApply(i); });
+                const del = document.createElement('button');
+                del.type = 'button'; del.className = 'pig-del'; del.textContent = '삭제';
+                del.setAttribute('aria-label', f.name + ' 즐겨찾기 삭제');
+                del.addEventListener('click', function () { pigFavs.splice(i, 1); pigFavStore(); });
+                row.appendChild(use); row.appendChild(del);
+                list.appendChild(row);
+            });
+        }
+        /** 퀵 화면이 즐겨찾기 줄을 그릴 때 쓴다 */
+        window.__blPigFavs = function () {
+            const now = pigFavSig(pigLayers);
+            return pigFavs.map(function (f) { return { name: f.name, css: pigMixCss(f.layers), on: pigFavSig(f.layers) === now }; });
+        };
+        window.__blPigApplyFav = pigFavApply;
+        (function () {
+            const btn = document.getElementById('btnPigFavSave'), inp = document.getElementById('pigFavName');
+            if (btn) btn.addEventListener('click', function () {
+                const note = document.getElementById('pigNote');
+                const say = function (t, warn) { if (note) { note.textContent = t; note.classList.toggle('is-warn', !!warn); } };
+                if (!pigLayers.length) return;
+                const sig = pigFavSig(pigLayers);
+                if (pigFavs.some(function (f) { return pigFavSig(f.layers) === sig; })) { say('이미 즐겨찾기에 있는 조합입니다.', true); return; }
+                if (pigFavs.length >= PIG_FAV_MAX) { say('즐겨찾기는 ' + PIG_FAV_MAX + '개까지 담을 수 있습니다. 안 쓰는 것을 삭제해 주세요.', true); return; }
+                const name = ((inp && inp.value) || '').trim().slice(0, 20) || pigLabel();
+                pigFavs.unshift({ name: name, layers: pigLayers.map(function (l) { return { name: l.name, hex: l.hex, a: l.a }; }) });
+                if (inp) inp.value = '';
+                say('즐겨찾기에 담았습니다 — 위 「즐겨찾기 조합」 에서 한 번 눌러 바로 쓸 수 있습니다.');
+                pigFavStore();
+            });
+        })();
+        function pigChanged() {
+            if (pigLayers.length) {
+                // 색소를 쓰는 동안에는 기본 색상표의 선택 표시를 지운다 (둘 중 하나만 적용되므로)
+                document.querySelectorAll('.color-chip').forEach(function (c) { c.classList.remove('active'); });
+                // 색이 보이도록 틴트 채움을 켠다
+                if (!fillTint) { const t = document.getElementById('btnToggleFillTint'); if (t) t.click(); }
+            }
+            pigRender();
+            if (typeof recallGloss === 'function') recallGloss();
+            requestRender();
+            try { window.dispatchEvent(new CustomEvent('bl:pig', { detail: pigLabel() })); } catch (e) {}
+        }
+        /** 기본 색상표 · 직접 고른 색으로 돌아갈 때 겹친 색소를 비운다 */
+        function pigClear() {
+            if (!pigLayers.length) return;
+            pigLayers.length = 0;
+            pigRender();
+            try { window.dispatchEvent(new CustomEvent('bl:pig', { detail: '' })); } catch (e) {}
+        }
+        (function () {
+            const tabs = document.getElementById('pigTabs');
+            if (tabs) tabs.querySelectorAll('button[data-pig]').forEach(function (b) {
+                b.addEventListener('click', function () {
+                    tabs.querySelectorAll('button').forEach(function (x) { x.classList.remove('active'); });
+                    b.classList.add('active');
+                    pigGroup = b.getAttribute('data-pig');
+                    pigRender();
+                });
+            });
+            const clr = document.getElementById('btnPigClear');
+            if (clr) clr.addEventListener('click', function () { pigLayers.length = 0; pigChanged(); });
+            pigRender();
+        })();
+
         bind('rngDensity', 'valDensity', '%', v => density = v);
         bind('rngOpacity', 'valOpacity', '%', v => opacity = v);
+        bind('rngNatLip', 'valNatLip', '%', v => natLip = v);
+        (function () {
+            const hb = document.getElementById('btnLipHeal');
+            if (hb) hb.addEventListener('click', function () {
+                lipHealMode = !lipHealMode;
+                if (lipHealMode) { selectedLip = null; hoveredLip = null; }
+                updateLipHealUi();
+                showToast(lipHealMode ? '🩹 경계 지우기 켜짐 — 남은 입술선 · 그늘을 문지르면 피부로 메워집니다' : '✋ 경계 지우기 꺼짐 — 다시 입술을 끌어 옮길 수 있습니다');
+                requestRender();
+            });
+            const rs = document.getElementById('rngLipHeal');
+            if (rs) rs.addEventListener('input', function () {
+                lipHealSize = parseFloat(this.value);
+                const v = document.getElementById('valLipHeal');
+                if (v) v.textContent = ['', '아주 작게', '작게', '보통', '크게', '아주 크게'][lipHealSize] || lipHealSize;
+            });
+            const cb = document.getElementById('btnLipHealClear');
+            if (cb) cb.addEventListener('click', function () {
+                if (!lipHealMarks.length) return;
+                pushUndo();
+                lipHealMarks = [];
+                updateLipHealUi();
+                requestRender();
+                showToast('↺ 경계 지운 곳을 모두 원래대로 되돌렸습니다.');
+            });
+            updateLipHealUi();
+        })();
         bind('rngBlur', 'valBlur', 'px', v => blurVal = v);
 
         // JSON 및 복원 액션
@@ -2279,7 +3411,9 @@
             cornerOverL = prev.cornerOverL || 0;
             blurVal = prev.blurVal !== undefined ? prev.blurVal : 3.5;
             density = prev.density !== undefined ? prev.density : 100;
-            gloss = prev.gloss !== undefined ? prev.gloss : 35;
+            gloss = prev.gloss !== undefined ? prev.gloss : 0;
+            syncFinish();
+            if (prev.lipHealMarks) lipHealMarks = prev.lipHealMarks.slice();
 
             syncSliders();
             requestRender();
@@ -2315,6 +3449,61 @@
         // 입술 원본 화면에는 그 버튼이 없어 여기서 문을 열어 준다.
         window.__blLipRedo = lipRedo;
 
+        // 작업 이어하기 (2026-11-16) — 앱 본체가 조절값을 기기에 적어 두었다가, 앱이 다시 뜨면 돌려준다.
+        // 되돌리기용 snapshotState 에는 색 · 기법 · 투명도가 없어 여기서 더한다.
+        window.__blGetState = function () {
+            const st = snapshotState();
+            st.x = {
+                color: currentColor, tech: currentTech, opacity: opacity, natLip: natLip,
+                fillTint: fillTint, showDesignLine: showDesignLine, light: glossAngle,
+                pig: pigLayers.map(function (l) { return { name: l.name, hex: l.hex, a: l.a }; }),
+            };
+            return st;
+        };
+        window.__blSetState = function (st) {
+            if (!st || typeof st.globalOffsetX !== 'number') return;
+            applyLipState(st);
+            const x = st.x || {};
+            const setRange = function (id, v) {
+                const el = document.getElementById(id);
+                if (!el || typeof v !== 'number') return;
+                el.value = String(v);
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+            };
+            setRange('rngOpacity', x.opacity);
+            setRange('rngNatLip', x.natLip);
+            setRange('rngLight', x.light);
+            if (x.tech) {
+                if (!document.querySelector('.tech-btn[data-tech="' + x.tech + '"]')) x.tech = 'natural';
+                currentTech = x.tech;
+                document.querySelectorAll('.tech-btn').forEach(function (b) {
+                    b.classList.toggle('active', b.getAttribute('data-tech') === x.tech);
+                });
+            }
+            if (x.color) {
+                currentColor = x.color;
+                const pk = document.getElementById('customColorPicker');
+                if (pk) pk.value = x.color;
+                document.querySelectorAll('.color-chip').forEach(function (c) {
+                    c.classList.toggle('active', (c.getAttribute('data-color') || '').toLowerCase() === String(x.color).toLowerCase());
+                });
+            }
+            const flip = function (id, now, want) {
+                if (typeof want !== 'boolean' || now === want) return;
+                const b = document.getElementById(id);
+                if (b) b.click();
+            };
+            flip('btnToggleFillTint', fillTint, x.fillTint);
+            flip('btnToggleDesignLine', showDesignLine, x.showDesignLine);
+            pigLayers.length = 0;
+            (Array.isArray(x.pig) ? x.pig : []).slice(0, 3).forEach(function (l) {
+                if (l && l.hex) pigLayers.push({ name: String(l.name || ''), hex: String(l.hex), a: Math.max(10, Math.min(100, +l.a || 100)) });
+            });
+            if (pigLayers.length) pigChanged(); else pigRender();
+            syncSliders();
+            requestRender();
+        };
+
         // ── 입꼬리 뾰족하게 ────────────────────────────────────────────────
         // 입꼬리는 윗입술·아랫입술이 만나는 한 점이라 값이 하나여야 한다.
         // 그래서 두 카드에 같은 조절바를 두고 서로 값을 맞춰 준다.
@@ -2337,7 +3526,7 @@
                 });
                 pair.vals.forEach((id) => {
                     const el = document.getElementById(id);
-                    if (el) el.textContent = Math.round(v) + 'px';
+                    if (el) el.textContent = fmtPx(v) + 'px';
                 });
             });
         }
@@ -2640,8 +3829,33 @@
             }
         }
 
+
+        /**
+         * 사진 오른쪽 아래에 이 앱을 산 상호를 찍는다 (2026-10-30).
+         * 할인받은 묶음 키를 다른 매장이 빌려 쓰면 그 매장 고객 사진에 남의 가게 이름이 찍힌다.
+         * 정상 구매자에게는 상담 사진이 곧 매장 홍보가 된다. 안내 띠를 잘라 내도 남도록 사진 안에 둔다.
+         */
+        function stampShop(c2, w, h) {
+            const shop = (window.CFG && CFG.owner_shop) || '';
+            if (!shop) return;
+            const t = '© ' + shop;
+            let fs = Math.max(13, Math.round(w * 0.026));
+            c2.save();
+            c2.font = '700 ' + fs + 'px Pretendard, "Malgun Gothic", sans-serif';
+            while (c2.measureText(t).width > w * 0.6 && fs > 10) { fs--; c2.font = '700 ' + fs + 'px Pretendard, "Malgun Gothic", sans-serif'; }
+            c2.textAlign = 'right';
+            c2.textBaseline = 'bottom';
+            const x = w - Math.round(fs * 0.8), y = h - Math.round(fs * 0.6);
+            c2.shadowColor = 'rgba(0,0,0,.55)';
+            c2.shadowBlur = Math.max(2, fs * 0.25);
+            c2.fillStyle = 'rgba(255,255,255,.82)';
+            c2.fillText(t, x, y);
+            c2.restore();
+        }
+
         function renderWatermark(ctx, width, startY, height) {
-            const line1 = '⚠️ [시술 상담 안내] 본 이미지는 디자인 상담을 위한 가상 시뮬레이션이며';
+            const shopTag = (window.CFG && CFG.owner_shop) ? CFG.owner_shop + ' · ' : '';
+            const line1 = '[' + shopTag + '시술 상담 안내] 본 이미지는 디자인 상담을 위한 가상 시뮬레이션이며';
             const line2 = '실제 시술 후 모양, 색상 및 결과와 차이가 있을 수 있습니다.';
 
             ctx.fillStyle = '#181614';
@@ -2689,9 +3903,9 @@
             const timeStr = pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
             
             const TECH_MAP = {
-                'natural': '내추럴 틴트립',
-                'ombre': '그라데이션 옴브레',
-                'full': '풀 립 블렌딩',
+                'natural': '내추럴',
+                'full_lip': '풀립',
+                'tint_lip': '틴트립',
                 'contour': '입술라인 윤곽교정'
             };
             const techName = TECH_MAP[currentTech] || currentTech || '맞춤 립 디자인';
@@ -2699,8 +3913,8 @@
             // 비교 화면의 이름표는 '고른 색 이름' 으로 단다. 상담할 때 원장님과
             // 고객이 서로 가리키는 말이 색 이름이기 때문이다.
             // 색상표에 없는 직접 고른 색이면 색값을 그대로 쓴다.
-            let colorLabel = currentColor;
-            try {
+            let colorLabel = pigLabel() || currentColor;
+            if (!pigLayers.length) try {
                 const chips = document.querySelectorAll('.color-chip[data-color]');
                 for (let i = 0; i < chips.length; i++) {
                     const c = chips[i].getAttribute('data-color') || '';
@@ -2781,7 +3995,7 @@
                             URL.revokeObjectURL(blobUrl);
                         } catch(e) {}
                     }, 2500);
-                    showToast('✅ 이미지가 다운로드되었습니다!');
+                    showToast('✅ 이미지가 다운로드되었습니다');
                     return;
                 }
             } catch(e) {}
@@ -2796,7 +4010,7 @@
                 setTimeout(() => {
                     try { document.body.removeChild(link); } catch(e) {}
                 }, 1000);
-                showToast('✅ 이미지가 다운로드되었습니다!');
+                showToast('✅ 이미지가 다운로드되었습니다');
             } catch(err) {
                 window.open(src, '_blank');
             }
@@ -2949,9 +4163,9 @@
             };
         }
 
-        document.getElementById('btnClearHistory').onclick = function() {
+        document.getElementById('btnClearHistory').onclick = async function() {
             if (historyItems.length === 0) return;
-            if (confirm('저장된 립 디자인 히스토리 내역을 모두 비우시겠습니까?')) {
+            if (await (window.pmusConfirm || window.confirm)('저장된 립 디자인 히스토리 내역을 모두 비우시겠습니까?')) {
                 historyItems.length = 0;
                 syncGlobalMemoryCache([]);
                 try {
@@ -2976,6 +4190,7 @@
             eCtx.fillStyle = '#181614';
             eCtx.fillRect(0, 0, w, h + footerH);
             eCtx.drawImage(canvas, 0, 0, w, h);
+            stampShop(eCtx, w, h);
             renderWatermark(eCtx, w, h, footerH);
 
             const fileName = getDownloadFilename('lip_preview');

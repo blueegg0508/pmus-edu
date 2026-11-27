@@ -73,14 +73,20 @@ export async function initFaceLandmarker(onProgress) {
 
     _loadingPromise = (async () => {
         if (onProgress) onProgress("얼굴 인식 엔진 로딩 중...");
-        try {
-            _landmarker = await createLandmarker("GPU");
-            _delegate = "GPU";
-        } catch (gpuErr) {
-            console.warn("GPU 가속 실패 — CPU 로 다시 시도합니다.", gpuErr);
-            if (onProgress) onProgress("얼굴 인식 엔진 준비 중 (CPU)...");
+        if (_cpuRemembered()) {
+            // 지난번에 'GPU 는 못 찾고 CPU 는 찾은' 기기 — 처음부터 CPU
             _landmarker = await createLandmarker("CPU");
             _delegate = "CPU";
+        } else {
+            try {
+                _landmarker = await createLandmarker("GPU");
+                _delegate = "GPU";
+            } catch (gpuErr) {
+                console.warn("GPU 가속 실패 — CPU 로 다시 시도합니다.", gpuErr);
+                if (onProgress) onProgress("얼굴 인식 엔진 준비 중 (CPU)...");
+                _landmarker = await createLandmarker("CPU");
+                _delegate = "CPU";
+            }
         }
         _engineError = null;
         if (onProgress) onProgress("준비 완료");
@@ -97,6 +103,71 @@ export async function initFaceLandmarker(onProgress) {
 }
 
 let _cpuRetried = false;
+
+// ── GPU 가 '오류 없이' 얼굴을 하나도 못 찾는 기기 (2026-11-06 현장, 안드로이드 10 · 8GB) ──
+// 엔진은 GPU 로 잘 섰다고 하고, 인식도 터지지 않는데 결과가 늘 '얼굴 없음' 이었다.
+// 촬영 안내 0/90, 사진 인식도 실패 → 눈썹 자리를 못 재 '기존 눈썹 진하기' 가 듣지 않았다.
+// 그래서 GPU 로 한 번도 얼굴을 못 찾은 채 '없음' 이 나오면, **같은 그림**을 CPU 로 한 번 더 본다.
+//
+// Build 158 은 못 찾으면 바로 CPU 로 갈아타고, 그 뒤 얼굴을 찾으면 기기를 'CPU' 로 기억했다.
+// 그러면 멀쩡한 폰도 카메라를 켜고 3초쯤 얼굴을 안 비추거나 얼굴 없는 사진을 한 장 넣은 것만으로
+// 영영 느린 CPU 로 굳는다 (2026-11-10 다시 살펴보다 찾음). 얼굴이 없어서 못 찾은 것과 GPU 가
+// 고장이라 못 찾은 것을 가르려면 같은 그림으로 견줘야 한다:
+//   · CPU 는 찾았다 → GPU 가 못 보는 기기. CPU 로 바꾸고 기억한다.
+//   · CPU 도 못 찾았다 → 그냥 얼굴이 없는 그림. GPU 를 그대로 둔다.
+// CPU 엔진을 세우는 데 1초쯤 걸리므로 한 번 켠 동안 몇 번만 해 본다.
+const CPU_KEY = "pmus.faceEngine";
+// 158 이 잘못 굳혀 놓았을 수 있는 옛 기억은 지운다 — 정말 GPU 가 안 되는 기기는 첫 사진에서 다시 기억된다
+try { localStorage.removeItem("pmus.faceDelegate"); } catch (e) { /* 저장소를 못 쓰는 창 */ }
+let _gpuEverFound = false;   // 이번에 GPU 로 얼굴을 한 번이라도 찾았나 (찾았으면 GPU 는 멀쩡하다)
+let _probesLeft = 4;         // CPU 로 견줘 볼 수 있는 남은 횟수
+let _probing = false;
+let _poseMiss = 0;           // 촬영 안내에서 연달아 못 찾은 수
+let _nextPoseProbe = 30;     // 이만큼 연달아 못 찾으면 견줘 본다 (약 3초 · 그다음은 점점 드물게)
+
+function _cpuRemembered() {
+    try { return localStorage.getItem(CPU_KEY) === "CPU"; } catch (e) { return false; }
+}
+function _rememberCpu() {
+    try { localStorage.setItem(CPU_KEY, "CPU"); } catch (e) { /* 저장 못 해도 이번엔 된다 */ }
+}
+/** 얼굴을 찾았을 때 부른다 */
+function _noteFound() {
+    _poseMiss = 0;
+    _nextPoseProbe = 30;
+    if (_delegate === "GPU") _gpuEverFound = true;
+}
+/**
+ * GPU 가 방금 못 찾은 그림을 CPU 로 다시 본다. run 은 '지금 엔진으로 그 그림을 보는' 함수.
+ * CPU 가 찾으면 그 결과를 돌려주고 엔진을 CPU 로 굳힌다. 못 찾으면 GPU 로 되돌리고 null.
+ */
+async function _probeOnCpu(run) {
+    if (_delegate !== "GPU" || _gpuEverFound || _probing || _probesLeft <= 0) return null;
+    _probesLeft--;
+    _probing = true;
+    const gpu = _landmarker;
+    let cpu = null, got = null;
+    try {
+        cpu = await createLandmarker("CPU");
+        _landmarker = cpu;
+        _delegate = "CPU";
+        got = await run();
+    } catch (e) {
+        console.warn("얼굴 인식: CPU 로 견줘 보지 못함", e);
+    }
+    _probing = false;
+    if (got) {
+        try { if (gpu && gpu.close) gpu.close(); } catch (x) {}
+        _rememberCpu();
+        _engineError = "GPU 가 못 찾은 얼굴을 CPU 가 찾음 → CPU 로 바꿈 (이 기기는 기억함)";
+        console.warn("얼굴 인식:", _engineError);
+        return got;
+    }
+    try { if (cpu && cpu.close) cpu.close(); } catch (x) {}
+    _landmarker = gpu;
+    _delegate = "GPU";
+    return null;
+}
 
 /**
  * 내부 공용: 이미지에서 478개 랜드마크를 뽑습니다.
@@ -163,7 +234,7 @@ async function _detectOnce(imgEl) {
         const res = lm.detect(imgEl);
         if (!res || !res.faceLandmarks || res.faceLandmarks.length === 0) return null;
         const marks = res.faceLandmarks[0];
-        if (_looksSane(marks)) return marks;
+        if (_looksSane(marks)) { _noteFound(); return marks; }
         trouble = "좌표가 이상함 — " + _describe(marks);
         console.warn("얼굴 인식", trouble);
     } catch (e) {
@@ -181,7 +252,7 @@ async function _detectOnce(imgEl) {
             const res = _landmarker.detect(imgEl);
             if (!res || !res.faceLandmarks || res.faceLandmarks.length === 0) return null;
             const marks = res.faceLandmarks[0];
-            if (_looksSane(marks)) return marks;
+            if (_looksSane(marks)) { _rememberCpu(); _noteFound(); return marks; }
             _engineError = "GPU·CPU 모두 좌표가 이상함 — " + _describe(marks);
             console.warn("CPU 로도", _engineError);
         } catch (e2) {
@@ -223,6 +294,12 @@ function _redraw(imgEl, w, h, drawer) {
  * 한 번에 찾으면 2·3 은 아예 하지 않는다 (평소에는 느려지지 않는다).
  */
 async function _detect(imgEl) {
+    const got = await _detectTries(imgEl);
+    if (got) return got;
+    return _probeOnCpu(() => _detectTries(imgEl));
+}
+
+async function _detectTries(imgEl) {
     const first = await _detectOnce(imgEl);
     if (first) return first;
 
@@ -346,6 +423,79 @@ export async function detectEyeCenters(imgEl) {
 }
 
 /**
+ * 얼굴이 얼마나 삐뚤게 찍혔는지 (2026-11-01 — 찍을 때 좌우 대칭 맞추기가 어렵다는 현장 의견).
+ *
+ *   roll  = 바깥 눈꼬리 두 점(33 · 263)을 이은 선의 기울기(도). 0 이면 수평.
+ *   yaw   = 코끝(1)이 양 볼 끝(234 · 454) 사이 어디에 있나. 0 이 정면,
+ *           ±1 이 볼 끝. 고개를 돌리면 한쪽 눈썹이 짧아 보여 디자인이 짝짝이로 보인다.
+ *   cx · cy · size = 얼굴 가운데와 폭 (사진 폭에 대한 비율) — 거리 · 자리 안내에 쓴다.
+ *
+ * 위아래 숙임은 재지 않는다. 사람마다 코 길이가 달라 기준을 세울 수 없고,
+ * 좌우 대칭에는 거의 영향이 없다.
+ */
+function poseOf(marks, w, h) {
+    const P = (i) => ({ x: marks[i].x * w, y: marks[i].y * h });
+    const eL = P(33), eR = P(263), nose = P(1), cL = P(234), cR = P(454), top = P(10), chin = P(152);
+    // 좌우는 눈 선 방향으로 잰다. 그냥 가로(x)로 재면 고개만 기울여도
+    // 코끝이 옆으로 밀려 '돌아갔다' 로 잘못 본다.
+    const el = Math.hypot(eR.x - eL.x, eR.y - eL.y) || 1;
+    const ux = (eR.x - eL.x) / el, uy = (eR.y - eL.y) / el;
+    const along = (p) => (p.x - cL.x) * ux + (p.y - cL.y) * uy;
+    const span = along(cR);
+    return {
+        roll: (Math.atan2(eR.y - eL.y, eR.x - eL.x) * 180) / Math.PI,
+        yaw: span > 1 ? (along(nose) / span - 0.5) * 2 : 0,
+        cx: (cL.x + cR.x) / 2 / w,
+        cy: (top.y + chin.y) / 2 / h,
+        size: Math.hypot(cR.x - cL.x, cR.y - cL.y) / w,
+        eyeL: { x: eL.x / w, y: eL.y / h },
+        eyeR: { x: eR.x / w, y: eR.y / h },
+    };
+}
+
+/**
+ * 촬영 화면에서 쓰는 빠른 자세 확인. 작은 그림 한 장으로 한 번만 본다
+ * (다시 해 보기 · CPU 재시도 없음 — 다음 장면에서 또 보면 된다).
+ * 엔진이 없거나 얼굴이 없으면 null.
+ */
+export async function detectPose(src) {
+    const p = await _poseOnce(src);
+    if (p) { _noteFound(); return p; }
+    if (++_poseMiss >= _nextPoseProbe) {
+        _nextPoseProbe = _nextPoseProbe * 2 + 30;      // 30 → 90 → 210 → 450 장면째
+        return _probeOnCpu(() => _poseOnce(src));
+    }
+    return null;
+}
+
+async function _poseOnce(src) {
+    try {
+        const lm = await initFaceLandmarker();
+        const W = src.width || 1, H = src.height || 1;
+        let res = lm.detect(src);
+        let marks = res && res.faceLandmarks && res.faceLandmarks[0];
+        if (marks && _looksSane(marks)) return poseOf(marks, W, H);
+        // 얼굴이 틀을 꽉 채우면 놓치는 기기가 있다 (_detect 와 같은 이유) — 둘레를 비워 한 번 더
+        const PAD = 0.8;
+        const padded = _redraw(src, W, H, (x, cw, ch) => {
+            x.fillStyle = "#7a7a7a";
+            x.fillRect(0, 0, cw, ch);
+            x.drawImage(src, cw * (1 - PAD) / 2, ch * (1 - PAD) / 2, cw * PAD, ch * PAD);
+        });
+        if (!padded) return null;
+        res = lm.detect(padded);
+        padded.width = 0; padded.height = 0;
+        marks = res && res.faceLandmarks && res.faceLandmarks[0];
+        if (!marks || !_looksSane(marks)) return null;
+        // 여백 좌표를 원래 틀 좌표로 되돌린다
+        const back = marks.map((m) => ({ x: (m.x - (1 - PAD) / 2) / PAD, y: (m.y - (1 - PAD) / 2) / PAD, z: m.z }));
+        return poseOf(back, W, H);
+    } catch (e) {
+        return null;
+    }
+}
+
+/**
  * 눈 중심과 **실제 눈썹의 자리·길이·기울기**를 한 번의 인식으로 같이 얻는다.
  *
  * 눈썹을 따로 재는 이유: 눈 위치만으로 잡으면 '눈에서 얼마쯤 위'라는 평균값에
@@ -419,6 +569,12 @@ export async function detectFaceGeometry(imgEl) {
     };
     geo.brows.left.peakRef  = { pupil: irisOuter(33, 133),  corner: at(33) };
     geo.brows.right.peakRef = { pupil: irisOuter(263, 362), corner: at(263) };
+    // 황금비율 배치의 기준점 — 콧방울 (2026-11-02 원장님 가이드 사진).
+    //   x = 콧방울 바깥 끝(129 / 358) — 여기서 수직으로 올린 선이 앞머리 시작
+    //   y = 콧방울 아래(64 / 294) — 여기서 눈꼬리를 지나는 선이 눈썹 꼬리 끝
+    geo.brows.left.alar  = { x: at(129).x, y: at(64).y };
+    geo.brows.right.alar = { x: at(358).x, y: at(294).y };
+    geo.pose = poseOf(marks, w, h);
 
     // 마지막으로 한 번 더 본다. 여기서 내보낸 값은 눈썹 자리·크기와
     // 입술선의 기준이 되므로, 사진 밖의 값이 새어 나가면 아무것도 안 보인다.

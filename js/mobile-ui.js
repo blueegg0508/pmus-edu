@@ -20,7 +20,12 @@
 
     // 폰, 그리고 손가락으로 쓰는 태블릿(아이패드를 가로로 눕힌 경우 포함).
     // 마우스로 쓰는 PC 는 예전 3열 화면 그대로 둔다.
-    if (!window.matchMedia("(max-width: 820px), (pointer: coarse) and (max-width: 1400px)").matches) return;
+    // 직원용(pmus.io/app — 판매 · 교육)은 PC 에서 열어도 태블릿 화면을 쓴다.
+    // PC 창은 가로라 아래 layoutLand() 가 '왼쪽 사진 · 오른쪽 조절' 로 놓는다 (2026-10-15).
+    var FORCE = false;
+    try { FORCE = window.parent && window.parent !== window && window.parent.PMUS_EDITION === "staff"; } catch (e) { /* 다른 출처 */ }
+    if (FORCE) document.documentElement.classList.add("mui-force");
+    if (!FORCE && !window.matchMedia("(max-width: 820px), (pointer: coarse) and (max-width: 1400px)").matches) return;
     if (document.querySelector(".mui-shell")) return;               // 중복 실행 방지
 
     var KIND = document.getElementById("dragCanvas") ? "brow"
@@ -149,13 +154,16 @@
     var modeBar = el("div", "mui-modebar");
     var mbQuick = el("button", null, "⚡ 퀵");
     var mbManual = el("button", null, "🎚️ 메뉴얼");
-    mbQuick.type = mbManual.type = "button";
-    modeBar.appendChild(mbQuick); modeBar.appendChild(mbManual);
+    // 즐겨찾기 — 메뉴얼의 조절바 가운데 ☆ 로 담은 것만 모아 본다 (2026-11-20 원장님)
+    var mbFav = el("button", null, "⭐ 즐겨찾기");
+    mbQuick.type = mbManual.type = mbFav.type = "button";
+    modeBar.appendChild(mbQuick); modeBar.appendChild(mbManual); modeBar.appendChild(mbFav);
 
     var tabs = el("div", "mui-tabs");
     var panes = el("div", "mui-panes");
     // 퀵 패널도 .mui-panes 로 두어 조절바·± 버튼 모양 규칙을 그대로 물려받는다
     var quick = el("div", "mui-panes mui-quick");
+    var favPane = el("div", "mui-panes mui-favpane");
     // 눈썹을 [왼쪽]/[오른쪽] 으로 골랐을 때 조절바가 그쪽만 바꾼다는 안내 (brow-canvas.js 가 bl:side 를 보낸다)
     var sideNote = el("div", "mui-sidenote");
     sideNote.hidden = true;
@@ -171,7 +179,123 @@
         }
     });
     sheet.appendChild(handle); sheet.appendChild(modeBar); sheet.appendChild(sideNote);
-    sheet.appendChild(tabs); sheet.appendChild(panes); sheet.appendChild(quick);
+    sheet.appendChild(tabs); sheet.appendChild(panes); sheet.appendChild(quick); sheet.appendChild(favPane);
+
+    // ── 오른쪽 스크롤 막대 (2026-11-10) ─────────────────────────────────
+    // 점선 레일을 스크롤 자리로 알아보지 못하고 조절바 위를 밀어 내리다 값이 틀어졌다.
+    // 윈도우 스크롤 막대처럼 화살표 · 길 · 손잡이를 보여 주고 셋 다 쓸 수 있게 한다.
+    // 2026-11-14 원장님: 예전 점선 레일로 되돌린다. 막대는 나중에 다시 쓸 수 있게 그대로 둔다 —
+    // 아래 값을 "bar" 로 바꾸면 Build 160~163 의 스크롤 막대(화살표 · 길 · 손잡이)가 돌아온다.
+    var SCROLL_STYLE = "rail";      // "rail" = 점선 레일 (예전) · "bar" = 스크롤 막대
+    document.documentElement.classList.toggle("mui-rail", SCROLL_STYLE === "rail");
+    var sbar = el("div", "mui-sbar");
+    var sbUp = el("button", "mui-sbar-btn", '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 9l4-4 4 4"/></svg>');
+    var sbDown = el("button", "mui-sbar-btn", '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 5l4 4 4-4"/></svg>');
+    var sbTrack = el("div", "mui-sbar-track");
+    var sbThumb = el("div", "mui-sbar-thumb");
+    sbUp.type = sbDown.type = "button";
+    sbUp.setAttribute("aria-label", "위로"); sbDown.setAttribute("aria-label", "아래로");
+    sbTrack.appendChild(sbThumb);
+    sbar.appendChild(sbUp); sbar.appendChild(sbTrack); sbar.appendChild(sbDown);
+    sbar.hidden = true;
+    sheet.appendChild(sbar);
+    (function () {
+        var raf = 0, thumbH = 0;
+        function pane() { return sheet.classList.contains("is-quick") ? quick : sheet.classList.contains("is-fav") ? favPane : panes; }
+        var seen = {};
+        function put(node, prop, v) {
+            var k = (node === sbar ? "b" : "t") + prop;
+            if (seen[k] !== v) { seen[k] = v; node.style[prop] = v; }
+        }
+        function sync() {
+            raf = 0;
+            var p = pane();
+            var over = p.scrollHeight - p.clientHeight;
+            // 접어 둔 시트 · 넘치지 않는 내용 · 조절바가 없는 저장 탭에서는 감춘다
+            // 메뉴얼은 탭 줄이 자리를 차지해 조절 칸이 낮다 (실제 폰에서 120px 남짓) — 160 은 130px 밑이면
+            // 막대를 감춰서 메뉴얼에서 아예 안 보였다 (2026-11-11 현장). 낮은 칸에서는 화살표를 빼고 길 · 손잡이만.
+            // 저장 탭에도 같은 막대를 둔다 — 161 까지는 거기만 브라우저 기본 막대가 보였다 (2026-11-11 현장)
+            var show = SCROLL_STYLE === "bar" && p.offsetParent !== null && over > 4 && p.clientHeight > 84;
+            if (sbar.hidden === show) sbar.hidden = !show;
+            if (!show) return;
+            var compact = p.clientHeight < 170;
+            if (sbar.classList.contains("is-compact") !== compact) sbar.classList.toggle("is-compact", compact);
+            // 같은 값은 다시 쓰지 않는다 — 쓰면 아래 MutationObserver 가 또 불러 끝없이 돈다
+            put(sbar, "top", p.offsetTop + "px");
+            put(sbar, "height", p.clientHeight + "px");
+            var th = sbTrack.clientHeight;
+            thumbH = Math.min(th, Math.max(Math.min(44, Math.round(th * 0.5)), Math.round(th * p.clientHeight / p.scrollHeight)));
+            put(sbThumb, "height", thumbH + "px");
+            put(sbThumb, "transform", "translateY(" + Math.round((th - thumbH) * (p.scrollTop / over)) + "px)");
+            var up = p.scrollTop <= 0, dn = p.scrollTop >= over - 1;
+            if (sbUp.disabled !== up) sbUp.disabled = up;
+            if (sbDown.disabled !== dn) sbDown.disabled = dn;
+        }
+        function later() { if (!raf) raf = requestAnimationFrame(sync); }
+        panes.addEventListener("scroll", later, { passive: true });
+        favPane.addEventListener("scroll", later, { passive: true });
+        quick.addEventListener("scroll", later, { passive: true });
+        window.addEventListener("resize", later);
+        sheet.addEventListener("transitionend", later);
+        // 탭을 바꾸거나 접힌 칸을 펴면 내용 길이가 달라진다
+        new MutationObserver(later).observe(sheet, {
+            subtree: true, childList: true, attributes: true,
+            attributeFilter: ["class", "style", "hidden", "data-snap", "open"],
+        });
+        if (window.ResizeObserver) new ResizeObserver(later).observe(sheet);
+
+        // 손잡이 끌기
+        var drag = null;
+        sbThumb.addEventListener("pointerdown", function (e) {
+            e.preventDefault(); e.stopPropagation();
+            var p = pane();
+            drag = { id: e.pointerId, y: e.clientY, top: p.scrollTop, p: p };
+            try { sbThumb.setPointerCapture(e.pointerId); } catch (x) {}
+            sbThumb.classList.add("is-drag");
+        });
+        sbThumb.addEventListener("pointermove", function (e) {
+            if (!drag || e.pointerId !== drag.id) return;
+            var room = sbTrack.clientHeight - thumbH;
+            if (room <= 0) return;
+            var over = drag.p.scrollHeight - drag.p.clientHeight;
+            drag.p.scrollTop = drag.top + (e.clientY - drag.y) * over / room;
+        });
+        function endDrag(e) {
+            if (!drag || (e && e.pointerId !== drag.id)) return;
+            drag = null;
+            sbThumb.classList.remove("is-drag");
+        }
+        sbThumb.addEventListener("pointerup", endDrag);
+        sbThumb.addEventListener("pointercancel", endDrag);
+
+        // 길을 누르면 그쪽으로 한 쪽씩
+        sbTrack.addEventListener("pointerdown", function (e) {
+            if (e.target === sbThumb) return;
+            e.preventDefault(); e.stopPropagation();
+            var p = pane();
+            var r = sbThumb.getBoundingClientRect();
+            p.scrollBy({ top: (e.clientY < r.top ? -1 : 1) * p.clientHeight * 0.85, behavior: "smooth" });
+        });
+
+        // 화살표 — 누르면 조금, 누르고 있으면 계속
+        function hold(btn, dir) {
+            var t1 = 0, t2 = 0;
+            function stop() { clearTimeout(t1); clearInterval(t2); t1 = t2 = 0; }
+            btn.addEventListener("pointerdown", function (e) {
+                e.preventDefault(); e.stopPropagation();
+                stop();
+                var p = pane();
+                p.scrollBy({ top: dir * 72, behavior: "smooth" });
+                t1 = setTimeout(function () {
+                    t2 = setInterval(function () { p.scrollTop += dir * 14; }, 16);
+                }, 350);
+            });
+            ["pointerup", "pointercancel", "pointerleave"].forEach(function (n) { btn.addEventListener(n, stop); });
+        }
+        hold(sbUp, -1); hold(sbDown, 1);
+        sbar.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+        later();
+    })();
 
     shell.appendChild(btnSettings);
     shell.appendChild(topbar);
@@ -221,12 +345,20 @@
 
     /* 가로 화면(태블릿을 눕혔을 때): 왼쪽 사진, 오른쪽 퀵·메뉴얼 패널.
      * 시트를 아래에서 끌어올리는 대신 오른쪽에 붙박아 둔다. */
-    function isLand() { return window.innerWidth > window.innerHeight && window.innerWidth >= 900; }
+    // 폰도 눕히면 태블릿처럼 (2026-11-24 원장님: "핸드폰 가로모드도 태블릿과 같이 — 아이폰 · 안드로이드 모두")
+    // 예전에는 900px 이상만 — 아이폰(844 · 852) · 갤럭시(780 안팎)를 눕히면 세로 화면 그대로 납작하게 나왔다.
+    function isLand() { return window.innerWidth > window.innerHeight && window.innerWidth >= 560; }
+    /** 눕힌 폰 — 높이가 낮아 위쪽 줄 · 글자를 줄인다 */
+    function isLandPhone() { return isLand() && window.innerHeight <= 500; }
     function layoutLand() {
         document.documentElement.classList.toggle("mui-land", isLand());
+        document.documentElement.classList.toggle("mui-land-phone", isLandPhone());
     }
     layoutLand();
     window.addEventListener("resize", layoutLand);
+
+    /** 기법 A ↔ B 비교: 고정한 A ({canvas, tech}) · 지금 보기 · 보기 바꾸기 */
+    var abA = null, viewNow = "after", abSetView = null;
 
     // ── 2. 사진 무대 + 보기 전환 ────────────────────────────────────────
     var canvas = isBrow ? $("dragCanvas") : $("lipCanvas");
@@ -268,7 +400,8 @@
             bctx.translate(w / 2 + v.panX, h / 2 + v.panY);
             bctx.scale(z, z);
             bctx.translate(-w / 2, -h / 2);
-            bctx.drawImage(beforeImg, 0, 0, w, h);
+            // 기법 A ↔ B 비교면 왼쪽은 고정해 둔 A
+            bctx.drawImage(shot.classList.contains("is-ab") && abA && abA.canvas ? abA.canvas : beforeImg, 0, 0, w, h);
         }
         window.__blAfterDraw = drawBefore;
         if (beforeImg) beforeImg.addEventListener("load", drawBefore);
@@ -337,19 +470,26 @@
         var segBefore = el("button", null, "시술 전");
         var segAfter = el("button", "is-active", "예상 디자인");
         var segComp = el("button", null, "비교");
-        seg.appendChild(segBefore); seg.appendChild(segAfter); seg.appendChild(segComp);
+        var segAB = el("button", "mui-seg-ab", "A↔B");
+        seg.appendChild(segBefore); seg.appendChild(segAfter); seg.appendChild(segComp); seg.appendChild(segAB);
 
         var hintDefault = hint.textContent;
 
         function setView(which) {
-            [segBefore, segAfter, segComp].forEach(function (b) { b.classList.remove("is-active"); });
-            shot.classList.remove("is-before", "is-compare");
+            [segBefore, segAfter, segComp, segAB].forEach(function (b) { b.classList.remove("is-active"); });
+            shot.classList.remove("is-before", "is-compare", "is-ab");
             if (which === "before") { segBefore.classList.add("is-active"); shot.classList.add("is-before"); }
             else if (which === "compare") { segComp.classList.add("is-active"); shot.classList.add("is-compare"); }
+            else if (which === "ab") { segAB.classList.add("is-active"); shot.classList.add("is-compare", "is-ab"); }
             else segAfter.classList.add("is-active");
+            viewNow = which;
             drawBefore();
+            updateTags();
 
-            if (which === "compare") {
+            if (which === "ab") {
+                showAbHint();
+                requestAnimationFrame(layoutSplit);
+            } else if (which === "compare") {
                 hint.textContent = "가운데 선을 좌우로 끌어 비교하세요";
                 hint.style.display = "";
                 // 레이아웃이 잡힌 뒤에 재야 사진 크기가 제대로 나온다
@@ -362,6 +502,11 @@
         segBefore.addEventListener("click", function () { setView("before"); });
         segAfter.addEventListener("click", function () { setView("after"); });
         segComp.addEventListener("click", function () { setView("compare"); });
+        segAB.addEventListener("click", function () {
+            if (!abA) { fixA(); return; }          // 처음 누르면 지금 것을 A 로 고정
+            setView("ab");
+        });
+        abSetView = setView;
     } else {
         // 입술: 캔버스 하나가 before/after/split 을 직접 그린다.
         // 원본 뷰 버튼을 그대로 옮겨오므로 전환 로직은 건드릴 필요가 없다.
@@ -385,6 +530,140 @@
             if (b) b.addEventListener("click", syncHint);
         });
         syncHint();
+
+        var segABl = el("button", "mui-seg-ab", "A↔B");
+        segABl.type = "button";
+        seg.appendChild(segABl);
+        var lipHintDefault = hint.textContent;
+        // 입술 캔버스가 보기 모드를 바꿀 때마다 알려 준다 (단추 상태 · 이름표 · 안내)
+        window.__blViewChanged = function (mode) {
+            viewNow = mode === "split" ? "compare" : mode;
+            segABl.classList.toggle("active", mode === "ab");
+            if (mode === "ab") showAbHint();
+            else { hint.textContent = lipHintDefault; syncHint(); }
+            updateTags();
+        };
+        segABl.addEventListener("click", function () {
+            if (!abA) { fixA(); return; }
+            if (typeof window.__blSetView === "function") window.__blSetView("ab");
+        });
+        abSetView = function (m) { if (typeof window.__blSetView === "function") window.__blSetView(m === "compare" ? "split" : m); };
+    }
+
+    // ── 2-1. 기법 A ↔ B 비교 (2026-10-30 원장님) ─────────────────────────
+    // '시술 전 ↔ 후' 비교는 그대로 두고, 디자인 · 기법 둘을 한 얼굴에서 반반 비교한다.
+    //   [A↔B] 를 처음 누르면 지금 디자인을 A 로 고정 → 디자인 · 색을 바꾼 뒤 다시 누르면 왼쪽 A, 오른쪽 지금(B).
+    //   비교 화면 위에는 양쪽 기법 이름표가 붙는다 (시술 전 ↔ 후 비교에도).
+
+    function techNow() {
+        try { return typeof window.__blTech === "function" ? window.__blTech() : ""; } catch (e) { return ""; }
+    }
+    function fixA() {
+        var c = null;
+        try { c = typeof window.__blSnap === "function" ? window.__blSnap() : null; } catch (e) { c = null; }
+        if (!c) { alert("지금 화면을 A 로 고정하지 못했습니다."); return; }
+        abA = { canvas: c, tech: techNow() };
+        if (typeof window.__blSetA === "function") window.__blSetA(c);
+        flashHint("📌 지금 디자인(" + abA.tech + ")을 A 로 고정했습니다 — 디자인 · 색을 바꾼 뒤 [A↔B] 를 누르세요");
+        updateTags();
+    }
+    var hintTimer = null;
+    function flashHint(text) {
+        var prev = hint.innerHTML, prevDisp = hint.style.display;
+        hint.textContent = text;
+        hint.style.display = "";
+        hint.classList.add("is-flash");
+        clearTimeout(hintTimer);
+        hintTimer = setTimeout(function () {
+            hint.classList.remove("is-flash");
+            if (viewNow === "ab") showAbHint();
+            else { hint.innerHTML = prev; hint.style.display = prevDisp; }
+        }, 4200);
+    }
+    function showAbHint() {
+        hint.style.display = "";
+        hint.innerHTML = "";
+        hint.appendChild(document.createTextNode("A ↔ B — 가운데 선을 끌어 비교 "));
+        var re = el("button", "mui-abbtn", "📌 지금 것을 A로");
+        re.type = "button";
+        re.addEventListener("click", function (e) { e.stopPropagation(); fixA(); });
+        var sv = el("button", "mui-abbtn", "💾 A·B 저장");
+        sv.type = "button";
+        sv.addEventListener("click", function (e) { e.stopPropagation(); saveAB(); });
+        hint.appendChild(re); hint.appendChild(sv);
+    }
+
+    // 이름표 — 사진 위 왼쪽 · 오른쪽
+    var tagL = el("div", "mui-vtag mui-vtag-l"), tagR = el("div", "mui-vtag mui-vtag-r");
+    stage.appendChild(tagL); stage.appendChild(tagR);
+    function updateTags() {
+        var on = viewNow === "compare" || viewNow === "ab";
+        tagL.classList.toggle("is-on", on); tagR.classList.toggle("is-on", on);
+        if (!on || !canvas) return;
+        if (viewNow === "ab" && abA) {
+            tagL.textContent = "A · " + abA.tech;
+            tagR.textContent = "B · " + techNow();
+        } else {
+            tagL.textContent = "시술 전";
+            tagR.textContent = "예상 · " + techNow();
+        }
+        var cr = canvas.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+        if (!cr.width) return;
+        var top = Math.max(cr.top, sr.top) - sr.top + 8;
+        tagL.style.top = tagR.style.top = top + "px";
+        tagL.style.left = (Math.max(cr.left, sr.left) - sr.left + 8) + "px";
+        tagR.style.left = "auto";
+        tagR.style.right = (sr.right - Math.min(cr.right, sr.right) + 8) + "px";
+        var half = Math.max(80, cr.width / 2 - 16);
+        tagL.style.maxWidth = tagR.style.maxWidth = half + "px";
+    }
+    window.addEventListener("resize", updateTags);
+    setInterval(function () { if (viewNow === "compare" || viewNow === "ab") updateTags(); }, 700);
+
+    /** A · B 를 나란히 한 장으로 저장 (위 이름표 · 사진 속 상호 · 아래 안내문) */
+    function saveAB() {
+        if (!abA) { alert("먼저 [A↔B] 를 눌러 지금 디자인을 A 로 고정한 뒤, 디자인을 바꿔 B 를 만들어 주세요."); return; }
+        var B = null;
+        try { B = window.__blSnap(); } catch (e) { B = null; }
+        if (!B) { alert("지금 화면을 저장하지 못했습니다."); return; }
+        var A = abA.canvas, w = A.width, h = A.height, gap = 24, head = 84;
+        var foot = Math.max(56, Math.round(h * 0.075));
+        var cv = document.createElement("canvas");
+        cv.width = w * 2 + gap; cv.height = head + h + foot;
+        var x = cv.getContext("2d");
+        x.fillStyle = "#181614"; x.fillRect(0, 0, cv.width, cv.height);
+        x.drawImage(A, 0, head, w, h);
+        x.drawImage(B, w + gap, head, w, h);
+        var fs = Math.max(18, Math.round(w * 0.036));
+        x.font = "800 " + fs + "px Pretendard, 'Malgun Gothic', sans-serif";
+        x.textBaseline = "middle"; x.textAlign = "center";
+        [["A · " + abA.tech, w / 2], ["B · " + techNow(), w + gap + w / 2]].forEach(function (t) {
+            x.fillStyle = "#F3D774";
+            x.fillText(t[0], t[1], head / 2, w - 24);
+        });
+        var shop = (window.CFG && window.CFG.owner_shop) || "";
+        if (shop) {
+            var sf = Math.max(13, Math.round(w * 0.026));
+            x.font = "700 " + sf + "px Pretendard, 'Malgun Gothic', sans-serif";
+            x.textAlign = "right"; x.textBaseline = "bottom";
+            x.shadowColor = "rgba(0,0,0,.55)"; x.shadowBlur = Math.max(2, sf * 0.25);
+            x.fillStyle = "rgba(255,255,255,.82)";
+            [w, w * 2 + gap].forEach(function (r) { x.fillText("© " + shop, r - sf * 0.8, head + h - sf * 0.6); });
+            x.shadowBlur = 0;
+        }
+        x.fillStyle = "#c99a72"; x.fillRect(0, head + h, cv.width, 2);
+        var lf = Math.max(12, Math.min(22, Math.round(cv.width * 0.014)));
+        x.font = "600 " + lf + "px Pretendard, 'Malgun Gothic', sans-serif";
+        x.fillStyle = "#C8C4BE"; x.textAlign = "center"; x.textBaseline = "middle";
+        x.fillText("⚠️ [" + (shop ? shop + " · " : "") + "시술 상담 안내] 본 이미지는 디자인 상담을 위한 가상 시뮬레이션이며 실제 시술 후 모양, 색상 및 결과와 차이가 있을 수 있습니다.",
+                   cv.width / 2, head + h + foot / 2, cv.width - 24);
+        var url = null;
+        try { url = cv.toDataURL("image/jpeg", 0.92); } catch (e) { url = null; }
+        cv.width = 0; cv.height = 0;
+        if (!url) { alert("이 화면을 저장하지 못했습니다."); return; }
+        try {
+            window.parent.postMessage({ type: "mui:save", filename: (isBrow ? "brow" : "lip") + "_AB_" + stamp() + ".jpg", dataUrl: url }, "*");
+        } catch (e) {}
     }
 
     // ── 3. 상단 액션바 ──────────────────────────────────────────────────
@@ -408,10 +687,10 @@
     // 앱을 껐다 켜야 했다. 지우기 전에 한 번 물어본다.
     var btnWipe = el("button", "mui-wipe", "전체 초기화");
     btnWipe.type = "button";
-    btnWipe.addEventListener("click", function () {
+    btnWipe.addEventListener("click", async function () {
         var ok = false;
         try {
-            ok = window.confirm([
+            ok = await (window.pmusConfirm || window.confirm)([
                 "모든 작업을 초기화하고 처음으로 돌아갈까요?",
                 "",
                 "저장한 결과물과 지금까지의 편집이 모두 지워집니다.",
@@ -436,6 +715,22 @@
            ["btnResetContour", "↺ 원본복원"]]
     ).forEach(function (p) { move(chips, pick(p[0], p[1])); });
 
+    /**
+     * 입술 탭 아이콘 (2026-11-20 원장님) — 입술 모양에서 고르는 쪽은 진한 실선, 다른 쪽은 점선.
+     * 윗입술 탭은 윗입술이, 아랫입술 탭은 아랫입술이 진하다. 다른 선 아이콘과 같은 크기 · 굵기 계열.
+     */
+    function lipTabIcon(which) {
+        var up = "M2 12c2.6-3.3 5-4.8 7-4.8 1.3 0 2.2.7 3 1.6.8-.9 1.7-1.6 3-1.6 2 0 4.4 1.5 7 4.8";
+        var lo = "M2 12c2.6 3.6 6 5.6 10 5.6s7.4-2 10-5.6";
+        var solid = 'fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"';
+        var dash = 'fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="1.2 2.4" opacity=".85"';
+        return '<svg class="li li-solo mui-lipicon" viewBox="0 0 24 24" aria-hidden="true" style="margin:0">'
+            + '<path d="' + up + '" ' + (which === "upper" ? solid : dash) + '/>'
+            + '<path d="' + lo + '" ' + (which === "lower" ? solid : dash) + '/>'
+            + '<path d="M2 12h20" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity=".7"/>'
+            + '</svg>';
+    }
+
     // ── 5. 탭 정의 & 컨트롤 이동 ────────────────────────────────────────
     var TABS = isBrow ? [
         {
@@ -449,6 +744,11 @@
                         "rngHeight",    // 세로 두께
                         "rngRound",     // 꼬리 상단 두께
                         "rngRot",       // 꼬리 높이
+                        "rngTail",      // 꼬리 내리기 (앞머리·산은 그대로)
+                        "rngArch",      // 산 두께 (윗선만, 앞머리 · 아랫선 그대로)
+                        "rngArchShape", // 산 모양 (둥글게 ↔ 각지게)
+                        "rngHead",      // 앞머리 진하기
+                        "rngDeep",      // 산~꼬리 진하기 (산부터 꼬리 끝으로 갈수록 진하게)
                         "rngOpacity",   // 눈썹 투명도
                         "rngNatBrow"    // 고객의 원래 눈썹 진하기 (진한 눈썹 흐리게)
                        ].map(rowOf);
@@ -461,11 +761,15 @@
         {
             key: "sides", icon: "⚖️", label: "좌우", title: "좌 · 우 개별 미세 조정",
             nodes: function () {
-                var out = [rowOf("rngLRot"), rowOf("rngRRot")];
+                var out = [rowOf("rngLRot"), rowOf("rngRRot"), $("rotNote")];
                 var sync = $("btnSyncYLevel");
                 if (sync) out.push(sync);
                 return out;
             }
+        },
+        {
+            key: "erase", icon: "🧽", label: "지우개", title: "잔흔 지우기 · 디자인 지우개",
+            nodes: function () { return [$("eraseBlock")]; }
         },
         {
             key: "guide", icon: "📏", label: "가이드", title: "3등분 가이드선 & 비율",
@@ -481,7 +785,7 @@
         {
             key: "save", icon: "💾", label: "저장", title: "결과물 저장 & 기록",
             nodes: function () {
-                return [$("btnDownloadAfter"), $("btnDownloadComp"),
+                return [$("btnDownloadAfter"), $("btnDownloadComp"), abSaveBtn(),
                         document.querySelector(".history-section")];
             }
         }
@@ -506,11 +810,11 @@
          * html.mui-on 이 감추므로 보이지 않고, 캔버스 코드가 이름으로 찾아
          * 값을 읽고 쓰는 일은 그대로 이어진다. */
         {
-            key: "upper", icon: "💖", label: "윗입술", title: "윗입술 정밀 디자인",
+            key: "upper", icon: lipTabIcon("upper"), label: "윗입술", title: "윗입술 정밀 디자인",
             nodes: function () { return [$("detectionBadge"), openCard("cardUpper")]; }
         },
         {
-            key: "lower", icon: "🌓", label: "아랫입술", title: "아랫입술 정밀 디자인",
+            key: "lower", icon: lipTabIcon("lower"), label: "아랫입술", title: "아랫입술 정밀 디자인",
             nodes: function () {
                 // 윗입술 카드에 남긴 것과 같은 값이라 여기서는 감춘다
                 var dupe = $("gridSharpLower");
@@ -523,13 +827,25 @@
             nodes: function () { return [openCard("cardColor")]; }
         },
         {
+            // 퍼마블랜드 색소를 최대 3가지 겹쳐 본다 (2026-11-12 원장님 요청)
+            key: "mix", icon: "💧", label: "조색", title: "색소 조색 — 퍼마블랜드 · 최대 3색 겹치기",
+            nodes: function () { return $("cardPigment") ? [openCard("cardPigment")] : []; }
+        },
+        {
             key: "save", icon: "💾", label: "저장", title: "결과물 저장 & 기록",
             nodes: function () {
-                return [$("btnDownloadAfter"),
+                return [$("btnDownloadAfter"), abSaveBtn(),
                         document.querySelector(".history-section")];
             }
         }
     ];
+
+    function abSaveBtn() {
+        var b = el("button", "btn-col-download btn-download-secondary mui-absave", "🅰️🅱️ 기법 A · B 비교 저장");
+        b.type = "button";
+        b.addEventListener("click", function () { saveAB(); });
+        return b;
+    }
 
     TABS.forEach(function (t, i) {
         var btn = el("button", i === 0 ? "is-active" : null,
@@ -571,6 +887,7 @@
      *  되돌리기 기록이 '잡았다 놓는' 순서에 걸려 있어서, 손으로 끈 것과
      *  똑같이 pointerdown → input → pointerup 을 차례로 흘려보낸다. */
     function nudge(input, dir) {
+        if (isLocked(input)) return;                 // 잠근 조절바는 ± 로도 안 바뀐다
         let step = parseFloat(input.step);
         if (!step || isNaN(step)) step = 1;          // range 기본 눈금이 1 이다
         const min = input.min === "" ? -Infinity : parseFloat(input.min);
@@ -601,6 +918,44 @@
         return b;
     }
 
+    // ── 조절바 잠금 (2026-11-02 원장님 요청) ────────────────────────────
+    // 맞춰 둔 값을 두고 다른 조절을 하려고 시트를 위아래로 밀다 보면 손가락이
+    // 조절바를 스쳐 값이 틀어진다. 자물쇠를 누르면 그 조절바는 손가락에 반응하지
+    // 않는다 (그 자리에서 밀어도 시트 스크롤은 그대로). ± 버튼도 막는다.
+    // 조절 초기화 · 되돌리기처럼 일부러 누르는 버튼은 그대로 값을 바꾼다.
+    function isLocked(input) { return !!input && input.dataset.locked === "1"; }
+
+    function setLocked(input, on) {
+        input.dataset.locked = on ? "1" : "";
+        const row = input.closest(".ctrl-row");
+        if (row) row.classList.toggle("is-locked", on);
+        const b = row && row.querySelector(".mui-lock");
+        if (b) {
+            b.textContent = on ? "🔒 잠김" : "🔓 잠금";
+            b.setAttribute("aria-pressed", on ? "true" : "false");
+            b.setAttribute("aria-label", on ? "조절바 잠금 풀기" : "조절바 잠그기");
+        }
+    }
+
+    /** 조절바 하나에 자물쇠 버튼을 붙인다 — − 버튼 바로 왼쪽. 모든 줄이 오른쪽 끝에
+     *  맞춰 세로로 가지런히 선다 (이름 옆에 두면 이름 길이마다 들쭉날쭉했다, 2026-11-02).
+     *  ± 뒤에 두면 폰에서는 화면 밖으로 밀려나 보이지 않는다. */
+    function attachLock(input) {
+        const row = input.closest(".ctrl-row");
+        const label = row && row.querySelector("label");
+        if (!label || label.querySelector(".mui-lock")) return;
+        const b = el("button", "mui-lock", "🔓");
+        b.type = "button";
+        b.addEventListener("click", function (e) {
+            e.preventDefault();
+            e.stopPropagation();      // 라벨 안이라 조절바로 번지지 않게
+            setLocked(input, !isLocked(input));
+        });
+        const step = label.querySelector(".mui-step");
+        if (step) step.insertBefore(b, step.firstChild); else label.appendChild(b);
+        setLocked(input, isLocked(input));
+    }
+
     /** 조절바 하나에 숫자 양옆 버튼을 붙인다. */
     function attachStepper(input) {
         const row = input.closest(".ctrl-row");
@@ -618,8 +973,51 @@
         wrap.appendChild(stepButton(input, +1));
     }
 
+    // ── 즐겨찾기 (2026-11-20 원장님) ─────────────────────────────────────
+    // 메뉴얼의 조절바 이름 줄에 ☆ 를 붙인다. 누르면 그 조절바가 '즐겨찾기' 판에 담긴다.
+    // 담은 차례대로 보이고, 이 기기에 부위별로(눈썹 · 입술) 저장된다.
+    var FAV_KEY = "pmus.favRows." + KIND;
+    var favIds = [];
+    try { var fr0 = JSON.parse(localStorage.getItem(FAV_KEY) || "[]"); if (Array.isArray(fr0)) favIds = fr0.filter(function (x) { return typeof x === "string"; }); } catch (e) { favIds = []; }
+    function favSave() { try { localStorage.setItem(FAV_KEY, JSON.stringify(favIds)); } catch (e) {} }
+    function paintFavStar(input) {
+        var row = input.closest(".ctrl-row");
+        var b = row && row.querySelector(".mui-favstar");
+        if (!b) return;
+        var on = favIds.indexOf(input.id) >= 0;
+        b.textContent = on ? "★" : "☆";
+        b.classList.toggle("is-on", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+        b.setAttribute("aria-label", on ? "즐겨찾기에서 빼기" : "즐겨찾기에 담기");
+    }
+    function attachFavStar(input) {
+        if (!input.id) return;
+        var row = input.closest(".ctrl-row");
+        var label = row && row.querySelector("label");
+        if (!label || label.querySelector(".mui-favstar")) return;
+        var b = el("button", "mui-favstar", "☆");
+        b.type = "button";
+        b.setAttribute("data-no-icon", "1");          // 선 아이콘으로 바꾸지 않는다 (☆ · ★ 그대로)
+        b.addEventListener("click", function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            var i = favIds.indexOf(input.id);
+            if (i >= 0) favIds.splice(i, 1); else favIds.push(input.id);
+            favSave();
+            paintFavStar(input);
+            if (uiMode === "fav") { favReturn(); favCollect(); }
+        });
+        var step = label.querySelector(".mui-step");
+        if (step) step.insertBefore(b, step.firstChild); else label.appendChild(b);
+        paintFavStar(input);
+    }
+
     function attachSteppers() {
-        panes.querySelectorAll('input[type="range"]').forEach(attachStepper);
+        panes.querySelectorAll('input[type="range"]').forEach(function (input) {
+            attachStepper(input);
+            attachLock(input);
+            attachFavStar(input);
+        });
 
         // 입술의 이동 라벨 두 줄은 캔버스 JS 가 라벨 전체를 다시 쓴다.
         // 그때마다 버튼이 날아가므로 지켜보다 다시 붙인다.
@@ -628,6 +1026,7 @@
             if (!label || !input) return;
             new MutationObserver(function () {
                 if (!label.querySelector(".mui-step")) attachStepper(input);
+                if (!label.querySelector(".mui-lock")) attachLock(input);
             }).observe(label, { childList: true });
         });
     }
@@ -732,7 +1131,7 @@
                     var drawH = tileH(idx);
                     var top = y + Math.round((cellH - drawH) / 2);
 
-                    x.fillStyle = "#1B1626";
+                    x.fillStyle = "#1b171d";
                     x.fillRect(left, top, TW, drawH);
 
                     // 배너는 이미 떼어낸 그림이다. 통째로 그린다 — 잘라내지 않는다.
@@ -1064,11 +1463,11 @@
     }
 
     /** 저장된 결과물을 한꺼번에 사진첩에 넣는다. */
-    function saveAll() {
+    async function saveAll() {
         var h = history();
         var items = h ? h.items() : [];
         if (items.length === 0) { alert("저장된 결과물이 없습니다."); return; }
-        if (!confirm(items.length + "장을 모두 사진첩에 저장할까요?")) return;
+        if (!(await (window.pmusConfirm || window.confirm)(items.length + "장을 모두 사진첩에 저장할까요?"))) return;
 
         // 한 장씩 순서대로 넘긴다. 앱 셸이 줄을 세워 하나씩 처리한다.
         items.forEach(function (it, i) {
@@ -1156,6 +1555,7 @@
             Array.prototype.forEach.call(chips, function (c) {
                 list.push({
                     hex: c.getAttribute("data-color"), name: c.textContent.trim(),
+                    tone: c.getAttribute("data-tone") || "",
                     pick: function () { c.click(); }
                 });
             });
@@ -1165,9 +1565,15 @@
             };
         }
 
-        var wrap = el("div", "mui-qcolors");
+        var wrap = el("div", "mui-qcolors" + (list.some(function (c) { return c.tone; }) ? " is-toned" : ""));
         var made = [];
+        var lastTone = null;
         list.forEach(function (c) {
+            // 입술: 쿨톤 · 웜톤 이름표를 줄 앞에 (2026-11-19)
+            if (c.tone && c.tone !== lastTone) {
+                lastTone = c.tone;
+                wrap.appendChild(el("div", "mui-qtone", c.tone === "cool" ? "쿨톤" : "웜톤"));
+            }
             var b = el("button", "mui-qcolor");
             b.type = "button";
             var dot = el("i");
@@ -1218,14 +1624,15 @@
     function overRow(text, targets) {
         targets = targets.filter(Boolean);
         if (!targets.length) return null;
-        var MAX = 40;
+        var MAX = 5;        // 2026-11-17 원장님: 5px 넘으면 과장되어 장난스러워 보인다 → 최대 5px, 0.5 눈금
+        var STEP = 0.5;
 
         var row = el("div", "ctrl-row");
         var label = el("label", null, text);
         var step = el("span", "mui-step");
         var val = el("span", null, "0px");
         var rng = document.createElement("input");
-        rng.type = "range"; rng.min = "0"; rng.max = String(MAX); rng.step = "1";
+        rng.type = "range"; rng.min = "0"; rng.max = String(MAX); rng.step = String(STEP);
 
         /** phase: "down" 잡음 / "up" 놓음 / 없으면 값 반영 */
         function drive(v, phase) {
@@ -1251,7 +1658,7 @@
 
         function bump(dir) {
             var cur = parseFloat(rng.value) || 0;
-            var next = Math.min(MAX, Math.max(0, cur + dir));
+            var next = Math.min(MAX, Math.max(0, cur + dir * STEP));
             if (next === cur) return;
             rng.value = next;
             show(next);
@@ -1304,7 +1711,6 @@
         if (!up || !lo) return [];
 
         var rows = [
-            overRow("\uD83D\uDC8B 도톰하게 ", [up, lo]),
             overRow("\uD83D\uDD3A 윗입술 볼륨 ", [up]),
             overRow("\uD83D\uDD3B 아랫입술 볼륨 ", [lo])
         ].filter(Boolean);
@@ -1420,14 +1826,64 @@
         quick.appendChild(qStrip);
     }
 
+    // 입술: 틴트 투명도 · 기존 입술 진하기를 맨 위에 (2026-11-20 원장님 — 가장 먼저 만지는 값)
+    var qTopSlot = el("div", "mui-qslot");
+    if (!isBrow) {
+        quick.appendChild(qhead("틴트 투명도 · 기존 입술 진하기"));
+        quick.appendChild(qTopSlot);
+    }
+
+    // 입술: 시술 기법 (내추럴 · 풀립 · 틴트립) — 대표 색상 바로 위 (2026-11-20 원장님)
+    var qTech = null;
+    if (!isBrow && document.querySelector(".tech-btn[data-tech]")) {
+        quick.appendChild(qhead("시술 기법"));
+        qTech = el("div", "mui-qtech");
+        document.querySelectorAll(".tech-btn[data-tech]").forEach(function (src) {
+            var b = el("button", null, src.textContent.trim());
+            b.type = "button"; b.setAttribute("data-tech", src.getAttribute("data-tech"));
+            b.addEventListener("click", function () { src.click(); qTech.sync(); });
+            qTech.appendChild(b);
+        });
+        qTech.sync = function () {
+            var on = document.querySelector(".tech-btn.active[data-tech]");
+            var k = on ? on.getAttribute("data-tech") : "";
+            qTech.querySelectorAll("button").forEach(function (b) { b.classList.toggle("is-on", b.getAttribute("data-tech") === k); });
+        };
+        qTech.sync();
+        quick.appendChild(qTech);
+        // 메뉴얼에서 바꿔도 따라간다
+        document.querySelectorAll(".tech-btn[data-tech]").forEach(function (src) {
+            src.addEventListener("click", function () { setTimeout(qTech.sync, 0); });
+        });
+    }
+
     quick.appendChild(qhead("대표 색상"));
     if (qColors) quick.appendChild(qColors);
 
+    // 입술: 좌우 대칭 맞추기 — 메뉴얼에만 있던 것을 대표 색상 바로 밑에 (2026-10-21 원장님)
+    if (!isBrow && $("btnQuickSymmetry")) {
+        var qSym = el("button", "mui-qsym", "⚖️ 좌우 대칭 맞추기");
+        qSym.type = "button";
+        qSym.addEventListener("click", function () { $("btnQuickSymmetry").click(); });
+        quick.appendChild(qSym);
+    }
+
     // 색상 바로 아래 자리 — 색을 고르고 이어서 진하기를 맞추는 흐름이다
+    // 눈썹: 좌/우 수평 높이 동일하게 맞춤 — 메뉴얼 '좌우' 에만 있던 것을 대표 색상과 투명도 사이에 (2026-10-22 원장님)
+    if (isBrow && $("btnSyncYLevel")) {
+        var qLevel = el("button", "mui-qsym", "⚖️ 좌/우 수평 높이 동일하게 맞춤");
+        qLevel.type = "button";
+        qLevel.addEventListener("click", function () { $("btnSyncYLevel").click(); });
+        quick.appendChild(qLevel);
+    }
     var qColorSlot = el("div", "mui-qslot");
     quick.appendChild(qColorSlot);
+    // 입술 마무리 — 매트(0) ~ 글로스(100) 조절바를 색 바로 아래에 (2026-11-20)
+    if (!isBrow && $("lipFinishRow")) borrow($("lipFinishRow"), null, qColorSlot);
+    // 빛 방향 — 매트 ↔ 글로스 바로 아래 (2026-11-20)
+    if (!isBrow && $("lipLightRow")) borrow($("lipLightRow"), null, qColorSlot);
 
-    quick.appendChild(qhead(isBrow ? "모양 빠른 조절" : "입술 볼륨 · 투명도"));
+    quick.appendChild(qhead(isBrow ? "모양 빠른 조절" : "입술 볼륨"));
 
     // 빌려 온 행이 들어올 자리 (전환 버튼보다 위)
     var qSlot = el("div", "mui-qslot");
@@ -1440,23 +1896,94 @@
         // 색상 진하기(투명도)와 기존 눈썹 진하기는 고른 색 바로 아래에 붙인다.
         borrow(rowOf("rngOpacity"), null, qColorSlot);
         borrow(rowOf("rngNatBrow"), "🔅 기존 눈썹 진하기 ", qColorSlot);
+        // 🩹 잔흔 지우기 — 진하기를 낮춰도 남는 자국을 바로 문질러 지우게 (2026-10-29 원장님)
+        if ($("btnHealMode")) {
+            var qHeal = el("button", "mui-qsym btn-heal-mode", "🩹 기존 눈썹 잔흔 지우기");
+            qHeal.type = "button";
+            qHeal.addEventListener("click", function () { $("btnHealMode").click(); });
+            quick.insertBefore(qHeal, qColorSlot.nextSibling);   // 색 칸(투명도 · 기존 눈썹 진하기) 바로 다음
+        }
         borrow(rowOf("rngSpacing"), "↔️ 눈썹 간격 ");
         borrow(rowOf("rngWidth"), "↔️ 길이 ");
         borrow(rowOf("rngHeight"), "↕️ 두께 ");
         borrow(rowOf("rngRot"), "↗️ 각도 ");
+        borrow(rowOf("rngTail"), "↘️ 꼬리 내리기 ");
+        borrow(rowOf("rngHead"), "🌱 앞머리 진하기 ");
+        borrow(rowOf("rngDeep"), "🖌️ 산~꼬리 진하기 ");
         borrow(rowOf("rngVert"), "↕️ 위아래 ");
         // 눈썹산 위치 — 골격에 따라 같은 디자인도 산이 달라 보인다. 눈동자 끝·눈꼬리 기준선을 보며 맞춘다.
         borrow(rowOf("rngPeak"), "⛰️ 눈썹산 위치 ");
+        // 남성 눈썹 — 산 두께 · 산 모양 (2026-11-25 김유미 원장님). 남성 디자인을 고르면 빠른 조절에 바로 보이고,
+        // 여성 디자인일 때는 메뉴얼 [형태] 탭에만 둔다 (여성은 가끔 쓴다).
+        var qMale = el("div", "mui-qmale");
+        qMale.appendChild(qhead("남성 눈썹산 · 두께 · 모양"));
+        var qMaleSlot = el("div", "mui-qslot");
+        qMale.appendChild(qMaleSlot);
+        quick.insertBefore(qMale, qSlot.nextSibling);
+        borrow(rowOf("rngArch"), null, qMaleSlot);
+        borrow(rowOf("rngArchShape"), null, qMaleSlot);
+        var syncMale = function () {
+            var key = (window.CFG && window.CFG.design_key) || "";
+            qMale.hidden = !/^male_/.test(String(key));
+        };
+        syncMale();
+        window.addEventListener("message", function (ev) {
+            var d = ev.data;
+            if (d && d.type === "mui:brow" && d.key) { window.CFG.design_key = d.key; syncMale(); }
+        });
     } else {
         fullnessRows().forEach(function (r) {
             qSlot.appendChild(r); qExtra.push(r);
         });
         // 입꼬리 오버립 — 윗입술·아랫입술 따로. 현장에서 자주 만지는 값이다.
-        borrow(rowOf("rngCornerOverU"), "↗️ 입꼬리 오버립 (윗) ");
-        borrow(rowOf("rngCornerOverL"), "↘️ 입꼬리 오버립 (아래) ");
+        borrow(rowOf("rngCornerOverU"), "윗입술 입꼬리 오버립 ");
+        borrow(rowOf("rngCornerOverL"), "아랫입술 입꼬리 오버립 ");
         // 틴트 투명도. 원래 조절바를 그대로 옮겨 와서 메뉴얼과 값이 이어진다.
         // (라벨을 바꾸지 않으므로 두 화면에서 같은 이름으로 보인다)
-        borrow(rowOf("rngOpacity"), null);
+        borrow(rowOf("rngOpacity"), null, qTopSlot);
+        // 기존 입술 진하기 — 틴트를 낮출 때 원래 입술색이 비치는 것을 덮는다 (2026-10-30 현장 피드백)
+        borrow(rowOf("rngNatLip"), "🔅 기존 입술 진하기 ", qTopSlot);
+        // 🩹 입술 경계 지우기 — 진하기를 낮춰도 남는 입술선을 문질러 지운다 (2026-10-30 원장님)
+        if ($("btnLipHeal")) {
+            var qLipHeal = el("button", "mui-qsym btn-lip-heal", "🩹 입술 경계 지우기");
+            qLipHeal.type = "button";
+            qLipHeal.addEventListener("click", function () { $("btnLipHeal").click(); });
+            quick.insertBefore(qLipHeal, qTopSlot.nextSibling);   // 맨 위 칸(투명도 · 기존 입술 진하기) 바로 다음
+        }
+        // 💧 색소 조색 — 퀵에서는 메뉴얼의 [조색] 탭으로 바로 보낸다
+        if ($("cardPigment")) {
+            var qPig = el("button", "mui-qsym mui-qpig", "💧 색소 조색 (퍼마블랜드 · 최대 3색)");
+            qPig.type = "button";
+            qPig.addEventListener("click", function () {
+                setUiMode("manual");
+                var t = tabs.querySelector('[data-tab="mix"]');
+                if (t) t.click();
+            });
+            quick.insertBefore(qPig, qSlot.nextSibling);
+            window.addEventListener("bl:pig", function (e) {
+                qPig.textContent = e.detail ? ("💧 조색 중 · " + e.detail) : "💧 색소 조색 (퍼마블랜드 · 최대 3색)";
+            });
+            // ⭐ 조색 즐겨찾기 — 퀵에서 한 번 눌러 바로 올린다 (2026-11-17 원장님 요청)
+            var qFav = el("div", "mui-qfavs");
+            qFav.hidden = true;
+            quick.insertBefore(qFav, qPig.nextSibling);
+            var drawFavs = function () {
+                var list = typeof window.__blPigFavs === "function" ? window.__blPigFavs() : [];
+                qFav.textContent = "";
+                qFav.hidden = !list.length;
+                list.forEach(function (f, i) {
+                    var b = el("button", "mui-qfav" + (f.on ? " is-on" : ""));
+                    b.type = "button";
+                    var dot = el("i"); dot.style.background = f.css;
+                    var nm = el("em"); nm.textContent = f.name;
+                    b.appendChild(dot); b.appendChild(nm);
+                    b.addEventListener("click", function () { window.__blPigApplyFav(i); });
+                    qFav.appendChild(b);
+                });
+            };
+            window.addEventListener("bl:pigfav", drawFavs);
+            drawFavs();
+        }
     }
 
     var qSwitch = el("button", "mui-qswitch", "🎚️ 메뉴얼로 전환해서 세부 조정");
@@ -1476,24 +2003,59 @@
 
     function syncQuick() {
         if (qColors && qColors.sync) qColors.sync();
+        if (qTech && qTech.sync) qTech.sync();
         qExtra.forEach(function (n) { if (n.sync) n.sync(); });
     }
 
     /** @param silent 앱 셸이 시킨 전환이면 true (되돌려 알릴 필요가 없다) */
+    /** 즐겨찾기 판: 담은 조절바를 메뉴얼 자리에서 잠깐 빌려 온다 (자리에는 표식을 남겨 그대로 돌려놓는다) */
+    var favMarks = [];
+    function favCollect() {
+        favPane.textContent = "";
+        favPane.appendChild(el("div", "mui-pane-title", "즐겨찾기 — 자주 쓰는 조절만"));
+        var n = 0;
+        favIds.forEach(function (id) {
+            var input = document.getElementById(id);
+            var row = input && input.closest(".ctrl-row");
+            if (!row || !row.parentNode) return;
+            var mark = document.createComment("mui-fav");
+            row.parentNode.insertBefore(mark, row);
+            favMarks.push({ row: row, mark: mark });
+            favPane.appendChild(row);
+            n++;
+        });
+        if (!n) {
+            favPane.appendChild(el("div", "mui-favempty",
+                "아직 담은 조절이 없습니다.<br><b>메뉴얼</b>에서 자주 쓰는 조절바 이름 줄의 <b>☆</b> 를 누르면 여기에 모입니다."));
+        } else {
+            favPane.appendChild(el("div", "mui-favhint", "☆ 를 다시 누르면 즐겨찾기에서 빠집니다. 더 담으려면 메뉴얼에서 ☆"));
+        }
+    }
+    function favReturn() {
+        favMarks.forEach(function (m) { if (m.mark.parentNode) { m.mark.parentNode.insertBefore(m.row, m.mark); m.mark.parentNode.removeChild(m.mark); } });
+        favMarks = [];
+    }
+
     function setUiMode(mode, silent) {
-        mode = mode === "manual" ? "manual" : "quick";
+        mode = mode === "manual" ? "manual" : mode === "fav" ? "fav" : "quick";
         if (mode === modeApplied) { if (mode === "quick") syncQuick(); return; }
+        if (modeApplied === "fav") favReturn();
         modeApplied = uiMode = mode;
 
         if (mode === "quick") { lendToQuick(); syncQuick(); }
         else giveBack();
+        if (mode === "fav") favCollect();
 
         sheet.classList.toggle("is-quick", mode === "quick");
+        sheet.classList.toggle("is-fav", mode === "fav");
         mbQuick.classList.toggle("is-active", mode === "quick");
         mbManual.classList.toggle("is-active", mode === "manual");
+        mbFav.classList.toggle("is-active", mode === "fav");
         setSnap("half");
+        favPane.scrollTop = 0;
 
-        if (!silent) {
+        // 즐겨찾기는 편집 화면 안에서만 쓰는 보기라 앱 셸에는 알리지 않는다 (앱 셸은 퀵 · 메뉴얼만 안다)
+        if (!silent && mode !== "fav") {
             try { window.parent.postMessage({ type: "mui:mode", mode: mode }, "*"); } catch (e) {}
         }
     }
@@ -1503,6 +2065,7 @@
 
     mbQuick.addEventListener("click", function () { setUiMode("quick"); });
     mbManual.addEventListener("click", function () { setUiMode("manual"); });
+    mbFav.addEventListener("click", function () { setUiMode("fav"); });
 
     // 앱 셸(부위 선택 화면)의 퀵/메뉴얼 탭에서 바꿨을 때
     window.addEventListener("message", function (e) {
@@ -1521,7 +2084,8 @@
                     label = (window.CFG && window.CFG.safe_design_name) || "";
                 } else {
                     var on = document.querySelector(".color-chip.active[data-color]");
-                    label = on ? on.textContent.trim() : "";
+                    var pig = typeof window.__blPigLabel === "function" ? window.__blPigLabel() : "";
+                    label = pig || (on ? on.textContent.trim() : "");
                 }
             } catch (err) {}
             try {
@@ -1715,7 +2279,7 @@
         for (var i = 0; i < bs.length; i++) {
             var b = bs[i];
             var want = b.getAttribute("data-l" + lv);
-            if (want !== null && b.textContent !== want) b.textContent = want;
+            if (want !== null && b.getAttribute("data-lv") !== String(lv)) { b.textContent = want; b.setAttribute("data-lv", String(lv)); }
         }
     }
 

@@ -4,7 +4,7 @@
             <!-- 1. 📷 시술 전 (Before) 독립 열 -->
             <div class="col-item col-before">
                 <div class="column-title">📷 시술 전 (Before)</div>
-                <div class="drag-info">👤 시술 전 눈썹 형태와 대칭 상태를 비교해보세요!</div>
+                <div class="drag-info">👤 시술 전 눈썹 형태와 대칭 상태를 비교해보세요</div>
                 <img src="{{bg_b64}}" class="customer-photo" alt="시술 전 원본 사진">
                 <button type="button" class="btn-col-download btn-download-secondary" id="btnDownloadComp">
                     🖼️ Before / After 2분할 비교 저장 (PNG)
@@ -24,7 +24,7 @@
             <!-- 3. 🎛️ 디자인 세부 조절 & 편집 독립 열 -->
             <div class="col-item col-control">
                 <div class="column-title">🎛️ 디자인 세부 조절 & 편집</div>
-                <div class="drag-info info-ctrl">⚙️ 색상, 치수 및 사진 보정을 실시간 조절하세요!</div>
+                <div class="drag-info info-ctrl">⚙️ 색상, 치수 및 사진 보정을 실시간 조절하세요</div>
                 
                 <div class="side-control-panel" id="controlPanel">
                     <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
@@ -47,7 +47,7 @@
                 <!-- 📍 [눈썹 이동 대상 선택 & 분리 이동 모드] -->
                 <div style="background:#1E1A17; padding:7px 9px; border-radius:8px; margin-bottom:10px; border:1px solid #3A3026;">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                        <span style="font-size:0.80rem; font-weight:800; color:#FFE066;">✥ 눈썹 이동 대상 선택</span>
+                        <span style="font-size:0.80rem; font-weight:800; color:#ebcba9;">✥ 눈썹 이동 대상 선택</span>
                         <span style="font-size:0.70rem; color:#4ADE80; font-weight:700;">✨ 좌/우 분리 이동 가능</span>
                     </div>
                     <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:4px;">
@@ -134,24 +134,67 @@
                         <label>🌙 꼬리 상단 두께 <span id="valRound">0%</span></label>
                         <input type="range" id="rngRound" min="0" max="100" value="0" step="5">
                     </div>
+                    <div class="ctrl-row">
+                        <label>🌱 앞머리 진하기 <span id="valHead">100%</span></label>
+                        <input type="range" id="rngHead" min="0" max="100" value="100" step="5">
+                    </div>
+                    <div class="ctrl-row">
+                        <label>🖌️ 산~꼬리 진하기 <span id="valDeep">0%</span></label>
+                        <input type="range" id="rngDeep" min="0" max="100" value="0" step="5">
+                    </div>
+                    <div class="ctrl-row">
+                        <label>↘️ 꼬리 내리기 <span id="valTail">0%</span></label>
+                        <input type="range" id="rngTail" min="-20" max="40" value="0" step="1">
+                    </div>
+                    <div class="ctrl-row peak-row">
+                        <label>⛰️ 산 두께 <span id="valArch">0%</span></label>
+                        <input type="range" id="rngArch" min="0" max="100" value="0" step="5">
+                        <div class="peak-ends"><span>← 디자인 그대로</span><span>두껍게 (위로만) →</span></div>
+                    </div>
+                    <div class="ctrl-row peak-row">
+                        <label>🔺 산 모양 <span id="valArchShape">기본</span></label>
+                        <input type="range" id="rngArchShape" min="-100" max="100" value="0" step="5">
+                        <div class="peak-ends"><span>← 둥글게</span><span>각지게 →</span></div>
+                    </div>
                 </div>
 
                 <details style="background:#1E1A17; padding:7px 9px; border-radius:8px; border:1px solid #3A3026; margin-top:10px;">
-                    <summary style="font-size:0.82rem; font-weight:800; color:#FFE066; cursor:pointer;">🔧 좌/우 개별 미세 회전 및 높이 맞춤</summary>
+                    <summary style="font-size:0.82rem; font-weight:800; color:#ebcba9; cursor:pointer;">🔧 좌/우 개별 미세 회전 및 높이 맞춤</summary>
                     <div class="ctrl-grid-2" style="margin-top: 8px;">
                         <div class="ctrl-row">
                             <label>👈 좌측 추가 회전 <span id="valLRot">0°</span></label>
-                            <input type="range" id="rngLRot" min="-15" max="15" value="0" step="0.5">
+                            <input type="range" id="rngLRot" min="-45" max="45" value="0" step="0.5">
                         </div>
                         <div class="ctrl-row">
                             <label>👉 우측 추가 회전 <span id="valRRot">0°</span></label>
-                            <input type="range" id="rngRRot" min="-15" max="15" value="0" step="0.5">
+                            <input type="range" id="rngRRot" min="-45" max="45" value="0" step="0.5">
                         </div>
                     </div>
+                    <p class="rot-note" id="rotNote">💡 두 손가락으로 눈썹 위를 비틀면 바로 돌아갑니다 (360도). 👈왼쪽 / 👉오른쪽을 먼저 고르면 그쪽만 돌아갑니다.</p>
                     <div style="display:flex; justify-content:flex-end; margin-top:6px;">
                         <button type="button" class="btn-sync-y" id="btnSyncYLevel">⚖️ 좌/우 수평 높이 동일하게 맞춤</button>
                     </div>
                 </details>
+
+                <!-- 🧽 디자인 지우개 (2026-10-27) -->
+                <div class="erase-block" id="eraseBlock">
+                    <div class="erase-head">🩹 기존 눈썹 잔흔 지우기 (사진)</div>
+                    <button type="button" class="btn-erase-mode btn-heal-mode" id="btnHealMode">🩹 기존 눈썹 잔흔 지우기 켜기</button>
+                    <div class="ctrl-row">
+                        <label>붓 크기 <span id="valHealSize">보통</span></label>
+                        <input type="range" id="rngHealSize" min="1" max="5" value="3" step="1">
+                    </div>
+                    <button type="button" class="btn-erase-clear" id="btnHealClear" disabled>↺ 잔흔 지운 곳 모두 원래대로</button>
+                    <p class="erase-note">기존 눈썹 진하기를 낮춰도 남는 자국을 손가락으로 문지르면 주변 피부로 자연스럽게 메워집니다 (포토샵 스팟 복구 브러시처럼). ‘시술 전’ 사진은 그대로입니다.</p>
+                    <div class="erase-head">🧽 디자인 지우개</div>
+                    <button type="button" class="btn-erase-mode" id="btnEraseMode">🧽 디자인 지우개 켜기</button>
+                    <div class="ctrl-row">
+                        <label>지우개 크기 <span id="valEraseSize">보통</span></label>
+                        <input type="range" id="rngEraseSize" min="1" max="5" value="3" step="1">
+                    </div>
+                    <button type="button" class="btn-erase-clear" id="btnEraseClear" disabled>↺ 지운 부분 모두 되살리기</button>
+                    <p class="erase-note">켜 둔 동안은 손가락으로 문지른 곳의 디자인 결만 지워집니다 (고객 원래 눈썹은 그대로). 👈왼쪽 / 👉오른쪽을 고르면 그쪽 눈썹만 지워집니다. 잘못 지웠으면 ‘되돌리기’를 누르세요.</p>
+                </div>
 
                 <!-- 📐 [눈썹 3등분 가이드선 & 비율 패널 (세로선 + 가로선)] -->
                 <div style="background:#1E1A17; padding:9px 10px; border-radius:10px; border:1.5px solid #4A3B2C; margin-top:12px;">
@@ -342,7 +385,7 @@
             <button type="button" class="btn-modal-download" id="btnModalDownload">
                 📥 이 이미지 다운로드 (PNG)
             </button>
-            <button type="button" class="btn-modal-open-tab" id="btnModalOpenTab" style="background:#2C2824; color:#D4AF37; border:1px solid #D4AF37; padding:8px 16px; border-radius:6px; font-weight:600; cursor:pointer; margin-left:8px;">
+            <button type="button" class="btn-modal-open-tab" id="btnModalOpenTab" style="background:#2C2824; color:#c99a72; border:1px solid #c99a72; padding:8px 16px; border-radius:6px; font-weight:600; cursor:pointer; margin-left:8px;">
                 🖼️ 새 창에서 크게 보기
             </button>
             <button type="button" class="btn-modal-close" id="btnModalCloseSecondary">닫기</button>

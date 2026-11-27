@@ -181,6 +181,37 @@
                 draw();
             }
         };
+        /**
+         * 기법 A ↔ B 비교 (2026-10-30 원장님): 지금 디자인을 확대 · 이동 없이 그린 사본.
+         * 가이드선 · 드래그 상자 · 지우개 동그라미는 빼고, 지금 보이는 배경(흐리기 · 잔흔 지우기 포함) 그대로.
+         */
+        window.__blSnap = function () {
+            const pz = curImgZoom, px = curImgPanX, py = curImgPanY, pd = isDragging, pg = peakGuideUntil,
+                  pe = isErasing, s3 = show3Guides, sh = showHGuides;
+            try {
+                curImgZoom = 100; curImgPanX = 0; curImgPanY = 0;
+                isDragging = false; peakGuideUntil = 0; isErasing = false; show3Guides = false; showHGuides = false;
+                draw();
+                const c = document.createElement('canvas');
+                c.width = canvas.width; c.height = canvas.height;
+                c.getContext('2d').drawImage(canvas, 0, 0);
+                return c;
+            } catch (e) {
+                return null;
+            } finally {
+                curImgZoom = pz; curImgPanX = px; curImgPanY = py; isDragging = pd; peakGuideUntil = pg;
+                isErasing = pe; show3Guides = s3; showHGuides = sh;
+                draw();
+            }
+        };
+        /** 지금 기법 이름 — 디자인 · 색 (비교 화면 위 이름표) */
+        window.__blTech = function () {
+            const sel = document.getElementById('selectColorPreset');
+            let cn = '';
+            if (sel && sel.selectedIndex >= 0 && sel.value !== 'custom') cn = sel.options[sel.selectedIndex].text;
+            return (CFG.safe_design_name || '눈썹 디자인') + (cn ? ' · ' + cn : '');
+        };
+
         // new Image() 는 문서에 붙어 있지 않아 실패해도 창까지 안 올라온다.
         // 그대로 두면 눈썹만 안 보이고 아무 흔적이 없다. 직접 알린다.
         rawLImg.onerror = function () {
@@ -252,11 +283,32 @@
         let curLRot = 0;
         let curRRot = 0;
         let curRound = 0;
+        /** 🌱 앞머리 진하기 (2026-10-27 현장 피드백) — 100 = 디자인 그대로, 낮추면 앞머리가 그라데이션처럼 흐려진다 */
+        let curHead = 100;
+        /** 🖌️ 산~꼬리 진하기 (2026-11-02 원장님) — 0 = 디자인 그대로, 올리면 눈썹산부터 꼬리 끝으로 갈수록
+         *  그라데이션으로 진해진다 (시술 때 산 뒤를 더 채워 넣는 느낌) */
+        let curDeep = 0;
+        /** ↘️ 꼬리 내리기 — 앞머리·산은 그대로 두고 산~꼬리만 아래(+) / 위(-) 로 휜다. 눈썹 폭의 % */
+        let curTail = 0;
+        /** ⛰️ 산 두께 (-50~100) · 🔺 산 모양 (-100 둥글게 ~ 100 각지게) — 아랫선은 그대로, 윗선만 (2026-11-25) */
+        let curArch = 0;
+        let curArchShape = 0;
+        /** 🧽 디자인 지우개 — 눈썹마다 지운 자리 [u, v, r] (눈썹 상자 기준 비율, 가운데가 0) */
+        let eraseMarks = { left: [], right: [] };
+        let eraseMode = false;
+        let eraseSize = 3;          // 1~5
+        let isErasing = false;
+        let eraseCursor = null;     // 지우는 동안 손가락 자리에 동그라미
+        /** 🩹 잔흔 지우기 (2026-10-29) — 사진(고객 원래 눈썹)의 남은 자국을 붓으로 문질러 주변 피부로 메운다.
+         *  [x, y, r] 는 사진 픽셀 자리. '시술 전' 화면은 원본 그대로다. */
+        let healMarks = [];
+        let healMode = false;
+        let healSize = 3;
 
         // 왼쪽·오른쪽 눈썹 따로 맞추기 — 타고난 비대칭 얼굴은 같은 값이면 오히려 어색하다.
         // 아래는 '함께' 값에 더하는 차이다. [왼쪽]/[오른쪽] 을 고른 채 조절바를 움직이면
         // 그쪽 차이만 바뀌고, [함께] 로 움직이면 두 눈썹이 그 차이를 지닌 채 같이 바뀐다.
-        function zeroSide() { return { scale: 0, width: 0, height: 0, rot: 0, spacing: 0, vert: 0, opacity: 0, round: 0, peak: 0 }; }
+        function zeroSide() { return { scale: 0, width: 0, height: 0, rot: 0, spacing: 0, vert: 0, opacity: 0, round: 0, peak: 0, head: 0, tail: 0, deep: 0, arch: 0, archShape: 0 }; }
 
         // ⛰️ 눈썹산 위치 — 눈썹 폭의 % 만큼 산을 앞(-) / 뒤(+) 로 옮긴다. 앞머리·꼬리 끝은 그대로.
         let curPeak = 0;
@@ -298,7 +350,388 @@
             peakInfoCache.set(key, info);
             return info;
         }
+        const shapeCache = new Map();
+        /**
+         * 앞머리 진하기 · 꼬리 내리기 (2026-10-27 현장 피드백).
+         *  · 앞머리 진하기: 앞머리 끝에서 눈썹 폭의 45% 까지 진하기를 부드럽게 낮춘다 (산 · 꼬리는 그대로).
+         *  · 꼬리 내리기: 산에서 꼬리 끝으로 갈수록 세로로 더 많이 옮긴다 (앞머리 · 산은 제자리).
+         * 꼬리가 상자 밖으로 나가지 않게 위아래 여백(_pad)을 붙여 돌려준다.
+         */
+        function shapeExtra(src, rawImg, g, tailLeft, key) {
+            if (g.head >= 100 && !g.tail && !(g.deep > 0)) return src;
+            const ck = key + '|' + g.peak + '|' + g.head + '|' + g.tail + '|' + g.deep;
+            if (shapeCache.has(ck)) return shapeCache.get(ck);
+            const info = peakInfo(rawImg);
+            const w = src.width, h = src.height;
+            const x0 = (info.x0 || 0) * w, x1 = (info.x1 || 1) * w, span = Math.max(1, x1 - x0);
+            const p = clampN(info.x + (tailLeft ? -1 : 1) * g.peak / 100 * span / w, 0.05, 0.95) * w;
+            const dMax = g.tail / 100 * span * 0.5;
+            const pad = g.tail ? Math.ceil(Math.abs(dMax)) + 2 : 0;
+            let out;
+            if (g.tail) {
+                // 세로줄마다 내릴 양만큼 원본을 위에서 읽어 온다 (픽셀 직접 — 겹침 · 줄무늬 없음)
+                const dyAt = new Float32Array(w);
+                for (let x = 0; x < w; x++) {
+                    const cx = x + 0.5;
+                    let t = tailLeft ? (p - cx) / Math.max(1, p - x0) : (cx - p) / Math.max(1, x1 - p);
+                    dyAt[x] = dMax * Math.pow(clampN(t, 0, 1.2), 1.6);
+                }
+                out = warpPixels(src, w, h + pad * 2, (xd, yd) => [xd, yd - pad - dyAt[Math.min(w - 1, Math.floor(xd))]]);
+            } else {
+                out = document.createElement('canvas'); out.width = w; out.height = h + pad * 2;
+                out.getContext('2d').drawImage(src, 0, pad);
+            }
+            const o = out.getContext('2d');
+            if (g.head < 100) {
+                // 앞머리 끝(꼬리 반대쪽)에서 안쪽으로 진하기를 올린다
+                const lo = g.head / 100;
+                const hx = tailLeft ? x1 : x0, ex = tailLeft ? x1 - span * 0.45 : x0 + span * 0.45;
+                const gr = o.createLinearGradient(hx, 0, ex, 0);
+                for (let k = 0; k <= 6; k++) {
+                    const t = k / 6, sm = t * t * (3 - 2 * t);
+                    gr.addColorStop(t, 'rgba(0,0,0,' + (lo + (1 - lo) * sm).toFixed(3) + ')');
+                }
+                o.globalCompositeOperation = 'destination-in';
+                o.fillStyle = gr;
+                o.fillRect(0, 0, w, h + pad * 2);
+                o.globalCompositeOperation = 'source-over';
+            }
+            if (g.deep > 0) {
+                // 눈썹산에서 꼬리 끝으로 갈수록 같은 그림을 '곱하기' 로 한 겹 더 얹는다 —
+                // 털이 있는 자리만 진해지고(빈 피부는 그대로), 결 · 모양은 바뀌지 않는다.
+                // 50 까지 한 겹, 그 위로는 두 겹째가 더해진다.
+                const ex = tailLeft ? x0 : x1, run = ex - p;
+                const layer = document.createElement('canvas'); layer.width = w; layer.height = h + pad * 2;
+                const lg = layer.getContext('2d');
+                const passes = [Math.min(1, g.deep / 50), Math.max(0, (g.deep - 50) / 50)];
+                passes.forEach(function (s) {
+                    if (s <= 0) return;
+                    lg.globalCompositeOperation = 'copy';
+                    lg.drawImage(out, 0, 0);
+                    lg.globalCompositeOperation = 'destination-in';
+                    const gr = lg.createLinearGradient(p, 0, p + run * 0.75, 0);   // 산에서 시작, 꼬리 쪽 3/4 지점부터 끝까지 가장 진하게
+                    for (let k = 0; k <= 6; k++) {
+                        const t = k / 6, sm = t * t * (3 - 2 * t);
+                        gr.addColorStop(t, 'rgba(0,0,0,' + (s * sm).toFixed(3) + ')');
+                    }
+                    lg.fillStyle = gr;
+                    lg.fillRect(0, 0, w, h + pad * 2);
+                    o.globalCompositeOperation = 'multiply';
+                    o.drawImage(layer, 0, 0);
+                    o.globalCompositeOperation = 'source-over';
+                });
+                layer.width = 0; layer.height = 0;
+            }
+            out._pad = pad;
+            if (shapeCache.size > 16) shapeCache.clear();
+            shapeCache.set(ck, out);
+            return out;
+        }
+        /**
+         * ⛰️ 산 두께 · 🔺 산 모양 (2026-11-25 브로우리스트 김유미 원장님 — 주로 남성 눈썹)
+         *   "남자는 산 부분 두께가 두꺼워져야 할 때가 있고, 여자는 산이 더 얇아져야 할 때도 있다.
+         *    아래로는 넓어지면 안 되고, 앞쪽도 두꺼워지면 안 된다. 눈썹산도 둥글고 뾰족하고."
+         * 그래서 세로줄마다 아랫선은 제자리에 두고 윗선만 움직인다.
+         *   · 산 두께 (arch, -50~100): 산을 가운데로 윗선을 올린다(+) / 내린다(-).
+         *     앞머리 쪽은 산에서 60% 만 가도 0 이 된다 — 앞머리는 그대로.
+         *   · 산 모양 (archShape, -100~100): + 각지게 — 산 꼭짓점 높이는 그대로 두고 어깨를 눌러 꺾인 각을,
+         *     - 둥글게 — 어깨를 채워 둥근 아치를 만든다. (둥근 곡선 ↔ 삼각형 곡선의 차이만큼 옮긴다)
+         * 위로 늘어난 만큼 위아래 여백(_pad)을 붙여 돌려준다 (drawBrowImg 가 여백을 알고 그린다).
+         */
+        const archCache = new Map();
+        function archWarp(src, g, tailLeft, key) {
+            const A = g.arch || 0, S = g.archShape || 0;
+            if (!A && !S) return src;
+            const ck = key + '|' + g.peak + '|' + g.head + '|' + g.tail + '|' + g.deep + '|' + A + '|' + S;
+            if (archCache.has(ck)) return archCache.get(ck);
+            const w = src.width, H0 = src.height, pad0 = src._pad || 0;
+            let d;
+            try {
+                const c = document.createElement('canvas'); c.width = w; c.height = H0;
+                const cx = c.getContext('2d', { willReadFrequently: true });
+                cx.drawImage(src, 0, 0);
+                d = cx.getImageData(0, 0, w, H0).data;
+            } catch (e) { return src; }
+            let maxA = 0;
+            for (let i = 3; i < d.length; i += 4) if (d[i] > maxA) maxA = d[i];
+            const thr = maxA * 0.3;
+            const top = new Float32Array(w).fill(-1), bot = new Float32Array(w).fill(-1);
+            let x0 = -1, x1 = -1;
+            for (let x = 0; x < w; x++) {
+                for (let y = 0; y < H0; y++) if (d[(y * w + x) * 4 + 3] > thr) { top[x] = y; break; }
+                if (top[x] < 0) continue;
+                for (let y = H0 - 1; y >= 0; y--) if (d[(y * w + x) * 4 + 3] > thr) { bot[x] = y + 1; break; }
+                if (x0 < 0) x0 = x; x1 = x;
+            }
+            if (x0 < 0 || x1 - x0 < 8) return src;
+            const span = x1 - x0;
+            // 털 사이 빈 세로줄 — 양옆 값으로 메운다 (빈 줄만 안 움직이면 그 자리가 세로로 끊겨 보인다)
+            [top, bot].forEach(function (arr) {
+                let last = -1;
+                for (let x = x0; x <= x1; x++) {
+                    if (arr[x] >= 0) {
+                        if (last >= 0 && x - last > 1) for (let j = last + 1; j < x; j++) arr[j] = arr[last] + (arr[x] - arr[last]) * (j - last) / (x - last);
+                        last = x;
+                    }
+                }
+            });
+            // 털 결 때문에 들쭉날쭉한 윗선 · 아랫선을 고르게 편다
+            // 세로줄마다 들쭉날쭉하면 그 자리에서 털이 끊겨 보인다 — 폭의 10% 창으로 두 번 고른다
+            const k = Math.max(3, Math.round(span * 0.1));
+            const sm = (arr) => {
+                const o = new Float32Array(w).fill(-1);
+                for (let x = x0; x <= x1; x++) {
+                    let s = 0, n = 0;
+                    for (let j = -k; j <= k; j++) { const v = arr[x + j]; if (v >= 0 && x + j >= x0 && x + j <= x1) { s += v; n++; } }
+                    o[x] = n ? s / n : -1;
+                }
+                return o;
+            };
+            const T = sm(sm(top)), B = sm(sm(bot));
+            // 산 = 가운데쪽(양 끝 15% 제외)에서 윗선이 가장 높은 곳 (산 위치 조절을 한 뒤의 그림에서 다시 찾는다)
+            let p = Math.round((x0 + x1) / 2), best = Infinity;
+            for (let x = Math.round(x0 + span * 0.15); x <= x1 - span * 0.15; x++) if (T[x] >= 0 && T[x] < best) { best = T[x]; p = x; }
+            const tp = Math.max(4, B[p] - T[p]);
+            const headEnd = tailLeft ? x1 : x0, tailEnd = tailLeft ? x0 : x1;
+            const rHead = Math.max(4, Math.abs(headEnd - p)), rTail = Math.max(4, Math.abs(tailEnd - p));
+            const ss = (a, b, t) => { const u = clampN((t - a) / (b - a), 0, 1); return u * u * (3 - 2 * u); };
+            // 산 모양의 기준 — 산 양옆 어깨 두 점(앞머리 쪽 55%, 꼬리 쪽 70% 지점)과 산 꼭짓점을 지나는
+            //   각지게: 두 직선이 산에서 꺾인다 (1 - v)      둥글게: 꼭대기가 평평한 둥근 지붕 (1 - v²)
+            // 원래 윗선에서 이 모양 쪽으로 |S|% 만큼 옮긴다. 어깨 두 점과 꼭짓점 높이는 그대로다.
+            const rh = Math.max(4, rHead * 0.55), rt = Math.max(4, rTail * 0.7);
+            const xa = tailLeft ? Math.min(w - 1, Math.round(p + rh)) : Math.max(0, Math.round(p - rh));   // 앞머리 쪽 어깨
+            const xb = tailLeft ? Math.max(0, Math.round(p - rt)) : Math.min(w - 1, Math.round(p + rt));   // 꼬리 쪽 어깨
+            const Ta = T[xa] >= 0 ? T[xa] : T[p], Tb = T[xb] >= 0 ? T[xb] : T[p];
+            const newTop = new Float32Array(w);
+            let lift = 0;
+            // 산 두께 (2026-11-26 원장님 "산봉우리처럼 서지 말고, 미간에서 시작한 눈썹이 대각선으로 능선처럼 이어지게"):
+            //   앞머리 쪽은 앞머리 끝 0 → 산 100% 로 '곧게' 늘린다 (윗선이 미간에서 산까지 비스듬한 직선 능선).
+            //   꼬리 쪽은 산에서 꼬리 끝으로 부드럽게 줄인다. 산에서 꺾이는 자리는 폭의 6% 로 한 번 더 고르게 편다.
+            // 산 모양의 꺾이는 자리 (2026-11-27 원장님): 윗선이 가장 높은 곳(p)은 남성 일자 눈썹에서 가운데 ~ 앞머리 쪽에 잡혀
+            //   각이 미간 쪽으로 쏠린다. 각지게는 눈매 끝 위 — 앞머리에서 눈썹 길이의 68% (산 위치 조절만큼 옮김) 에서 꺾는다.
+            //   각지게를 올린 만큼 두께 능선의 꼭대기도 그 자리로 옮겨, 미간 → 눈매 끝 위까지 긴 대각선 능선이 된다.
+            const dirT = tailLeft ? -1 : 1;
+            const pS = Math.round(clampN(headEnd + dirT * span * clampN(0.68 + (g.peak || 0) / 100, 0.5, 0.85), x0, x1));
+            const rhS = Math.max(4, Math.abs(headEnd - pS) * 0.55), rTailS = Math.max(4, Math.abs(tailEnd - pS));
+            const pA = S > 0 ? Math.round(p + (pS - p) * Math.min(1, S / 50)) : p;
+            const rHeadA = Math.max(4, Math.abs(headEnd - pA)), rTailA = Math.max(4, Math.abs(tailEnd - pA));
+            const dA = new Float32Array(w);
+            for (let x = 0; x < w; x++) {
+                if (T[x] < 0 || B[x] < 0) continue;
+                const headSide = tailLeft ? x > pA : x < pA;
+                const u = Math.abs(x - pA) / (headSide ? rHeadA : rTailA);
+                const wA = headSide ? clampN(1 - u, 0, 1) : 1 - ss(0, 0.95, u);
+                // 2026-11-26: 예전 70 이 새 100 (최대) — 더 두꺼우면 부자연스럽다. 얇게(-) 쪽은 그대로
+                dA[x] = (A / 100) * tp * (A > 0 ? 0.42 : 0.6) * wA;
+            }
+            if (A) {
+                const kk = Math.max(2, Math.round(span * 0.06));
+                for (let pass = 0; pass < 2; pass++) {
+                    const c = dA.slice();
+                    for (let x = x0; x <= x1; x++) {
+                        let sum = 0, n = 0;
+                        for (let j = -kk; j <= kk; j++) { const xx = x + j; if (xx >= x0 && xx <= x1) { sum += c[xx]; n++; } }
+                        dA[x] = n ? sum / n : c[x];
+                    }
+                }
+            }
+            const T2 = new Float32Array(w);
+            for (let x = 0; x < w; x++) T2[x] = T[x] >= 0 ? T[x] - dA[x] : -1;
+            // 모양의 중심: 각지게는 눈매 끝 위(pS), 둥글게는 원래 산(p) — 둥글게까지 pS 로 잡으면 두께 봉우리(p)와
+            //   어긋나 그 사이 윗선이 오목하게 파인다 (2026-11-27 원장님 "둥글게 100 에서 오목하게 파들어간다")
+            const pc = S > 0 ? pS : p;
+            const rhc = S > 0 ? rhS : Math.max(4, rHead * 0.55), rTc = S > 0 ? rTailS : rTail;
+            const xac = Math.round(clampN(pc - dirT * rhc, x0, x1));
+            const Ta2 = T2[xac] >= 0 ? T2[xac] : T2[pc];
+            const xEnd = tailLeft ? x0 + Math.round(span * 0.03) : x1 - Math.round(span * 0.03);
+            const TbEnd = T2[xEnd] >= 0 ? T2[xEnd] : T2[p];
+            for (let x = 0; x < w; x++) {
+                if (T[x] < 0 || B[x] < 0) { newTop[x] = NaN; continue; }   // 위로 올린 윗선은 0 보다 작을 수 있어 -1 을 표시로 못 쓴다
+                const headSide = tailLeft ? x > p : x < p;
+                let nt = T[x] - dA[x];                                      // 위로 = y 가 줄어든다
+                if (S) {
+                    // 산 모양 (2026-11-26 다시): 봉우리를 위로 세우지 않는다. 산 높이는 그대로 두고
+                    //   각지게(+) — 산에서 꼬리 끝까지 윗선을 곧은 내리막으로, 꼬리 끝은 조금 더 낮춰 경사가 가팔라지며 뾰족해진다.
+                    //               앞머리 쪽은 절반만 곧게 (미간 → 산 능선).
+                    //   둥글게(-) — 산 양쪽 어깨를 채워 둥근 아치 (꼭대기가 평평하게 이어진다).
+                    //   둥글게는 '채우기만' 한다 — 윗선을 아래로 끌어내리지 않아 어디서도 오목하게 파이지 않는다.
+                    const k = Math.abs(S) / 100, P0 = T2[pc] >= 0 ? T2[pc] : T2[p];
+                    let dlt = 0;
+                    if (tailLeft ? x > pc : x < pc) {
+                        const v = Math.abs(x - pc) / rhc;
+                        if (v < 1) {
+                            const tgt = S > 0 ? P0 + (Ta2 - P0) * v : P0 + (Ta2 - P0) * v * v;
+                            dlt = k * (S > 0 ? 0.5 : 0.8) * (tgt - nt);
+                        }
+                    } else {
+                        const v = clampN(Math.abs(x - pc) / rTc, 0, 1);
+                        const tgt = S > 0 ? P0 + (TbEnd + tp * 0.22 - P0) * v      // 곧은 내리막 + 꼬리 끝 살짝 낮게 = 가파른 경사
+                                          : P0 + (TbEnd - P0) * v * v;              // 둥근 아치
+                        dlt = k * (tgt - nt);
+                    }
+                    nt += S < 0 ? Math.min(0, dlt) : dlt;
+                }
+                const th = B[x] - T[x];
+                nt = Math.min(nt, B[x] - Math.max(2, th * 0.3));        // 너무 얇아지지 않게 (아랫선은 그대로)
+                newTop[x] = nt;
+                if (T[x] - nt > lift) lift = T[x] - nt;
+            }
+            const P = Math.ceil(lift) + 2;
+            const out = warpPixels(src, w, H0 + P * 2, (xd, yd) => {
+                const xi = Math.min(w - 1, Math.max(0, Math.floor(xd)));
+                const y = yd - P;
+                const nt = newTop[xi];
+                if (nt !== nt) return [xd, y];          // NaN = 눈썹이 없는 세로줄
+                const b = B[xi];
+                if (y >= b) return [xd, y];
+                // 아랫선(b)을 고정점으로, 윗선 T 를 새 윗선 nt 로 늘이거나 줄인다
+                const f = (b - T[xi]) / Math.max(1, b - nt);
+                return [xd, b - (b - y) * f];
+            });
+            out._pad = pad0 + P;
+            if (archCache.size > 16) archCache.clear();
+            archCache.set(ck, out);
+            return out;
+        }
+        /** 지운 자리를 뺀 그림 (지운 게 없으면 그대로) */
+        function applyErase(src, marks, rawH) {
+            if (!marks || !marks.length) return src;
+            const pad = src._pad || 0, W = src.width, H = src.height - pad * 2;
+            const out = document.createElement('canvas'); out.width = src.width; out.height = src.height;
+            const o = out.getContext('2d');
+            o.drawImage(src, 0, 0);
+            o.globalCompositeOperation = 'destination-out';
+            marks.forEach(function (m) {
+                const cx = (m[0] + 0.5) * W, cy = pad + (m[1] + 0.5) * H, r = Math.max(1, m[2] * W);
+                const gr = o.createRadialGradient(cx, cy, r * 0.45, cx, cy, r);
+                gr.addColorStop(0, 'rgba(0,0,0,1)');
+                gr.addColorStop(1, 'rgba(0,0,0,0)');
+                o.fillStyle = gr;
+                o.beginPath(); o.arc(cx, cy, r, 0, Math.PI * 2); o.fill();
+            });
+            out._pad = pad;
+            return out;
+        }
+        /**
+         * 눈썹 그림을 화면에 그려질 크기로 직접 바꾼다 (2026-10-29 아이패드 세로 줄무늬).
+         * 아이패드(iPadOS 26) 브라우저는 투명한 그림을 늘리거나 줄여 그리면 세로 1자 줄무늬를 만든다.
+         * 그래서 브라우저에 크기 바꾸기를 맡기지 않고, 그려질 픽셀 크기 그대로 미리 만들어 1:1 로 그린다.
+         * (줄이기: 면적 평균 / 키우기: 선형. 투명도를 곱해 섞어 가장자리에 검은 테가 없다)
+         */
+        const fitCache = new WeakMap();
+        function fitBrow(img, W, H) {
+            const sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height;
+            W = Math.max(1, Math.round(W)); H = Math.max(1, Math.round(H));
+            if (!sw || !sh || (W === sw && H === sh) || W > 4096 || H > 4096) return img;
+            let per = fitCache.get(img);
+            if (per && per.k === W + 'x' + H) return per.c;
+            try {
+                const sc = document.createElement('canvas'); sc.width = sw; sc.height = sh;
+                const sx = sc.getContext('2d', { willReadFrequently: true });
+                sx.drawImage(img, 0, 0);
+                const sd = sx.getImageData(0, 0, sw, sh).data;
+                const plan = (n, m) => {
+                    const out = [], k = n / m;
+                    for (let i = 0; i < m; i++) {
+                        if (m > n) {
+                            const x = Math.max(0, Math.min(n - 1, (i + 0.5) * k - 0.5)), j = Math.floor(x), f = x - j;
+                            out.push(j + 1 < n && f > 1e-6 ? [j, 1 - f, j + 1, f] : [j, 1]);
+                        } else {
+                            const a = i * k, b = Math.min(n, (i + 1) * k), parts = [];
+                            for (let j = Math.floor(a); j < Math.ceil(b); j++) {
+                                const wt = Math.min(b, j + 1) - Math.max(a, j);
+                                if (wt > 1e-6) parts.push(j, wt / (b - a));
+                            }
+                            out.push(parts);
+                        }
+                    }
+                    return out;
+                };
+                const px = plan(sw, W), py = plan(sh, H);
+                const mid = new Float32Array(W * sh * 4);
+                for (let y = 0; y < sh; y++) for (let x = 0; x < W; x++) {
+                    const p = px[x]; let r = 0, g2 = 0, b = 0, al = 0;
+                    for (let t = 0; t < p.length; t += 2) {
+                        const i = (y * sw + p[t]) * 4, a = sd[i + 3] * p[t + 1];
+                        r += sd[i] * a; g2 += sd[i + 1] * a; b += sd[i + 2] * a; al += a;
+                    }
+                    const o = (y * W + x) * 4; mid[o] = r; mid[o + 1] = g2; mid[o + 2] = b; mid[o + 3] = al;
+                }
+                const oc = (per && per.c) || document.createElement('canvas');
+                oc.width = W; oc.height = H;
+                const ox = oc.getContext('2d');
+                const out = ox.createImageData(W, H), d = out.data;
+                for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+                    const p = py[y]; let r = 0, g2 = 0, b = 0, al = 0;
+                    for (let t = 0; t < p.length; t += 2) {
+                        const i = (p[t] * W + x) * 4, wt = p[t + 1];
+                        r += mid[i] * wt; g2 += mid[i + 1] * wt; b += mid[i + 2] * wt; al += mid[i + 3] * wt;
+                    }
+                    const o = (y * W + x) * 4;
+                    if (al > 0) { d[o] = r / al; d[o + 1] = g2 / al; d[o + 2] = b / al; }
+                    d[o + 3] = al;
+                }
+                ox.putImageData(out, 0, 0);
+                fitCache.set(img, { k: W + 'x' + H, c: oc });
+                return oc;
+            } catch (e) {
+                return img;   // 픽셀을 못 읽는 기기 — 예전처럼 브라우저가 그린다
+            }
+        }
+        /** 눈썹 하나를 (여백 포함해) 그린다 — 화면 픽셀 크기 그대로 미리 맞춘 그림을 1:1 로 */
+        function drawBrowImg(c2, img, g) {
+            const ph = img._pad ? g.h * img._pad / (img.height - img._pad * 2) : 0;
+            const z = curImgZoom / 100.0;
+            const fit = fitBrow(img, g.w * z, (g.h + ph * 2) * z);
+            c2.drawImage(fit, -g.w / 2.0, -g.h / 2.0 - ph, g.w, g.h + ph * 2);
+        }
         const peakWarpCache = new Map();
+        /** 늘 커지는 함수 f(x) (0~w) 의 거꾸로: 그려질 자리 xd → 원본 자리 x */
+        function invertMonotone(f, w) {
+            const N = Math.max(64, Math.ceil(w * 4)), xs = new Float32Array(N + 1), ys = new Float32Array(N + 1);
+            for (let i = 0; i <= N; i++) { xs[i] = w * i / N; ys[i] = f(xs[i]); }
+            return function (xd) {
+                if (xd <= ys[0]) return xs[0] - (ys[0] - xd);
+                if (xd >= ys[N]) return xs[N] + (xd - ys[N]);
+                let lo = 0, hi = N;
+                while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ys[m] <= xd) lo = m; else hi = m; }
+                const t = (xd - ys[lo]) / Math.max(1e-6, ys[hi] - ys[lo]);
+                return xs[lo] + (xs[hi] - xs[lo]) * t;
+            };
+        }
+        /**
+         * 픽셀을 직접 옮겨 그린다 — 그려질 칸(가운데 xd+0.5, yd+0.5)마다 map 이 알려 준 원본 자리를
+         * 투명도를 곱한 값으로 선형 보간해 읽는다. 조각을 겹쳐 그리지 않으니 줄 · 격자무늬가 생기지 않고,
+         * 브라우저의 늘이기도 쓰지 않는다 (아이패드 줄무늬 원인).
+         */
+        function warpPixels(src, W, H, map) {
+            const sw = src.width, sh = src.height;
+            const sc = document.createElement('canvas'); sc.width = sw; sc.height = sh;
+            const sx = sc.getContext('2d', { willReadFrequently: true });
+            sx.drawImage(src, 0, 0);
+            const sd = sx.getImageData(0, 0, sw, sh).data;
+            const out = document.createElement('canvas'); out.width = W; out.height = H;
+            const ox = out.getContext('2d');
+            const im = ox.createImageData(W, H), d = im.data;
+            for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+                const q = map(x + 0.5, y + 0.5);
+                const fx = q[0] - 0.5, fy = q[1] - 0.5;
+                const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+                let r = 0, g2 = 0, b = 0, a = 0;
+                for (let k = 0; k < 4; k++) {
+                    const xx = x0 + (k & 1), yy = y0 + (k >> 1);
+                    if (xx < 0 || yy < 0 || xx >= sw || yy >= sh) continue;
+                    const wt = ((k & 1) ? tx : 1 - tx) * ((k >> 1) ? ty : 1 - ty);
+                    if (wt <= 0) continue;
+                    const i = (yy * sw + xx) * 4, al = sd[i + 3] * wt;
+                    r += sd[i] * al; g2 += sd[i + 1] * al; b += sd[i + 2] * al; a += al;
+                }
+                const o = (y * W + x) * 4;
+                if (a > 0) { d[o] = r / a; d[o + 1] = g2 / a; d[o + 2] = b / a; d[o + 3] = a; }
+            }
+            ox.putImageData(im, 0, 0);
+            return out;
+        }
         /**
          * 눈썹산을 옮긴 그림. 가로 방향으로만 늘이고 줄인다 — 산에서 가장 많이,
          * 앞머리·꼬리 쪽으로 갈수록 덜 움직여 양 끝은 제자리다.
@@ -315,16 +748,10 @@
             const d = (tailLeft ? -1 : 1) * shiftPct / 100 * w * ((info.x1 || 1) - (info.x0 || 0));
             const f = (x) => x + (x <= p ? d * Math.sin(Math.PI / 2 * (x / p))
                                          : d * Math.sin(Math.PI / 2 * ((w - x) / (w - p))));
-            const out = document.createElement('canvas'); out.width = w; out.height = h;
-            const g = out.getContext('2d');
-            const N = 48;
-            for (let i = 0; i < N; i++) {
-                const sx0 = w * i / N, sx1 = w * (i + 1) / N;
-                const dx0 = f(sx0), dx1 = f(sx1);
-                if (dx1 - dx0 < 0.5) continue;
-                // 이음새가 벌어지지 않게 반 픽셀씩 겹쳐 그린다
-                g.drawImage(src, sx0, 0, sx1 - sx0, h, dx0 - 0.5, 0, dx1 - dx0 + 1, h);
-            }
+            // 예전에는 48 조각으로 잘라 반 픽셀씩 겹쳐 그렸다 → 겹친 자리가 진해져 세로 줄 · 격자무늬 (2026-10-29).
+            // 이제 그려질 칸마다 원본의 어느 자리인지 거꾸로 찾아 픽셀을 직접 읽는다 (겹침 없음).
+            const inv = invertMonotone(f, w);
+            const out = warpPixels(src, w, h, (xd, yd) => [inv(xd), yd]);
             if (peakWarpCache.size > 12) peakWarpCache.clear();
             peakWarpCache.set(ck, out);
             return out;
@@ -343,15 +770,27 @@
             const baseH = (rawLImg.naturalHeight || rawLImg.height || 140);
             const sc = (curScale + a.scale) / 100.0;
             const isL = side === 'left';
+            const w = baseW * sc * ((curWidth + a.width) / 100.0);
+            const rot = isL ? (curRot + a.rot + curLRot) : (-(curRot + a.rot) + curRRot);
+            // 기장은 꼬리 쪽으로만 늘고 준다 — 앞머리 자리(간격)는 그대로 (2026-11-06 현장).
+            // 예전에는 가운데를 두고 양쪽으로 늘어 기장만 바꿨는데 앞머리 사이 간격까지 바뀌었다.
+            // 왼쪽 그림은 꼬리가 왼쪽, 오른쪽 그림은 꼬리가 오른쪽 → 늘어난 만큼의 절반을 꼬리 쪽으로 민다.
+            const grow = (w - baseW * sc) / 2 * (isL ? -1 : 1);
+            const rr = rot * Math.PI / 180;
             return {
-                w: baseW * sc * ((curWidth + a.width) / 100.0),
+                w: w,
                 h: baseH * sc * ((curHeight + a.height) / 100.0),
                 alpha: clampN(curOpacity + a.opacity, 0, 100) / 100.0,
                 round: clampN(curRound + a.round, 0, 100),
                 peak: clampN(curPeak + a.peak, -30, 30),
-                x: isL ? leftPos.x - ((curSpacing + a.spacing) / 2.0) : rightPos.x + ((curSpacing + a.spacing) / 2.0),
-                y: isL ? leftPos.y : rightPos.y,
-                rot: isL ? (curRot + a.rot + curLRot) : (-(curRot + a.rot) + curRRot),
+                head: clampN(curHead + (a.head || 0), 0, 100),
+                deep: clampN(curDeep + (a.deep || 0), 0, 100),
+                tail: clampN(curTail + (a.tail || 0), -20, 40),
+                arch: clampN(curArch + (a.arch || 0), 0, 100),
+                archShape: clampN(curArchShape + (a.archShape || 0), -100, 100),
+                x: (isL ? leftPos.x - ((curSpacing + a.spacing) / 2.0) : rightPos.x + ((curSpacing + a.spacing) / 2.0)) + grow * Math.cos(rr),
+                y: (isL ? leftPos.y : rightPos.y) + grow * Math.sin(rr),
+                rot: rot,
             };
         }
 
@@ -418,7 +857,159 @@
                 }
             }
             bCtx.restore();
+            if (healMarks.length) {
+                try { healRegion(bCtx, w, h, healMarks); } catch (e) { console.warn('잔흔 지우기 실패', e); }
+            }
             bgFilterDirty = false;
+        }
+
+        /**
+         * 🩹 잔흔 지우기 — 포토샵 스팟 복구 브러시처럼.
+         * 문지른 자리를 바깥 피부에서 안쪽으로 채워 넣고(밀고-당기기 채움),
+         * 둘레 피부의 잔결만큼 고운 결을 다시 얹어 매끈한 '스티커' 처럼 보이지 않게 한다.
+         * 붓 가장자리는 부드럽게 섞는다.
+         */
+        function healRegion(g, W, H, marks) {
+            let x0 = W, y0 = H, x1 = 0, y1 = 0;
+            marks.forEach(function (m) {
+                x0 = Math.min(x0, m[0] - m[2]); y0 = Math.min(y0, m[1] - m[2]);
+                x1 = Math.max(x1, m[0] + m[2]); y1 = Math.max(y1, m[1] + m[2]);
+            });
+            const mg = 12;
+            x0 = Math.max(0, Math.floor(x0 - mg)); y0 = Math.max(0, Math.floor(y0 - mg));
+            x1 = Math.min(W, Math.ceil(x1 + mg)); y1 = Math.min(H, Math.ceil(y1 + mg));
+            const bw = x1 - x0, bh = y1 - y0;
+            if (bw < 2 || bh < 2) return;
+            const im = g.getImageData(x0, y0, bw, bh), D = im.data, N = bw * bh;
+            // 붓 자국 (0~1, 가운데 60% 는 완전히, 바깥으로 갈수록 옅게)
+            const A = new Float32Array(N);
+            marks.forEach(function (m) {
+                const cx = m[0] - x0, cy = m[1] - y0, r = m[2];
+                const ya = Math.max(0, Math.floor(cy - r)), yb = Math.min(bh - 1, Math.ceil(cy + r));
+                const xa = Math.max(0, Math.floor(cx - r)), xb = Math.min(bw - 1, Math.ceil(cx + r));
+                for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) {
+                    const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+                    if (d >= r) continue;
+                    const a = d < r * 0.6 ? 1 : (r - d) / (r * 0.4);
+                    const i = y * bw + x;
+                    if (a > A[i]) A[i] = a;
+                }
+            });
+            // 밀고-당기기 채움: 붓이 안 닿은 피부만 재료로 (색 × 비중을 더해 내려가며 모은다)
+            const lv = [];
+            let cw = bw, ch = bh;
+            const C0 = new Float32Array(N * 4);
+            for (let i = 0; i < N; i++) {
+                const k = A[i] > 0.001 ? 0 : 1;
+                C0[i * 4] = D[i * 4] * k; C0[i * 4 + 1] = D[i * 4 + 1] * k; C0[i * 4 + 2] = D[i * 4 + 2] * k; C0[i * 4 + 3] = k;
+            }
+            lv.push({ c: C0, w: cw, h: ch });
+            while (cw > 1 || ch > 1) {
+                const nw = Math.max(1, Math.ceil(cw / 2)), nh = Math.max(1, Math.ceil(ch / 2));
+                const P = lv[lv.length - 1].c, Q = new Float32Array(nw * nh * 4);
+                for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+                    const i = (y * cw + x) * 4, o = ((y >> 1) * nw + (x >> 1)) * 4;
+                    Q[o] += P[i]; Q[o + 1] += P[i + 1]; Q[o + 2] += P[i + 2]; Q[o + 3] += P[i + 3];
+                }
+                lv.push({ c: Q, w: nw, h: nh });
+                cw = nw; ch = nh;
+            }
+            // 가장 거친 단계는 평균 색으로
+            {
+                const T = lv[lv.length - 1];
+                for (let i = 0; i < T.w * T.h; i++) {
+                    const wt = T.c[i * 4 + 3];
+                    if (wt > 0) { for (let k = 0; k < 3; k++) T.c[i * 4 + k] /= wt; }
+                    T.c[i * 4 + 3] = 1;
+                }
+            }
+            // 거친 단계에서 고운 단계로: 재료가 모자란 칸일수록 위(거친) 단계 색을 많이 쓴다
+            for (let L = lv.length - 2; L >= 0; L--) {
+                const F = lv[L], U = lv[L + 1];
+                for (let y = 0; y < F.h; y++) for (let x = 0; x < F.w; x++) {
+                    const i = (y * F.w + x) * 4, wt = F.c[i + 3];
+                    const own = wt > 0 ? 1 / wt : 0, t = Math.min(1, wt);
+                    // 위 단계에서 이 칸 가운데 자리를 선형으로 읽는다 (그대로 읽으면 네모 덩어리가 보인다)
+                    const ux = Math.max(0, Math.min(U.w - 1, (x + 0.5) / 2 - 0.5)), uy = Math.max(0, Math.min(U.h - 1, (y + 0.5) / 2 - 0.5));
+                    const xa = Math.floor(ux), ya = Math.floor(uy), xb = Math.min(U.w - 1, xa + 1), yb = Math.min(U.h - 1, ya + 1);
+                    const fx = ux - xa, fy = uy - ya;
+                    const o00 = (ya * U.w + xa) * 4, o10 = (ya * U.w + xb) * 4, o01 = (yb * U.w + xa) * 4, o11 = (yb * U.w + xb) * 4;
+                    for (let k = 0; k < 3; k++) {
+                        const up = (U.c[o00 + k] * (1 - fx) + U.c[o10 + k] * fx) * (1 - fy) + (U.c[o01 + k] * (1 - fx) + U.c[o11 + k] * fx) * fy;
+                        F.c[i + k] = F.c[i + k] * own * t + up * (1 - t);
+                    }
+                    F.c[i + 3] = 1;
+                }
+            }
+            const Fc = lv[0].c;
+            // 둘레 피부의 잔결 세기 (3×3 평균과의 차이)
+            let ss = 0, sn = 0;
+            for (let y = 1; y < bh - 1; y++) for (let x = 1; x < bw - 1; x++) {
+                const i = y * bw + x;
+                if (A[i] > 0) continue;
+                let m = 0;
+                for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) m += D[(i + dy * bw + dx) * 4 + 1];
+                const dv = D[i * 4 + 1] - m / 9; ss += dv * dv; sn++;
+            }
+            const grain = sn ? Math.min(6, Math.sqrt(ss / sn)) : 0;
+            let seed = 1234567;
+            const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff - 0.5; };
+            /*
+             * 자국만 골라 지운다 (2026-10-29 원장님: "눈썹 언저리 밝기를 자동으로 추적해 자연스럽게").
+             * 문지른 자리를 통째로 칠하지 않는다. 바깥 피부에서 끌어온 '여기 피부는 이 밝기여야 한다'(Fc)
+             * 와 지금 사진의 부드러운 밝기(Dl)를 견주어,
+             *   · 피부보다 어두운 그늘(잔흔) → 그만큼만 밝힌다. 모공 · 잔결은 그대로 (비율로 곱한다)
+             *   · 둘레보다 확 어두운 가는 털 → 그 자리만 피부색으로 바꾼다
+             *   · 이미 피부 밝기인 곳 → 건드리지 않는다
+             * 이마 쪽은 밝고 눈두덩 쪽은 어두운 얼굴 명암은 바깥 피부에서 그대로 이어진다.
+             */
+            let rs = 0;
+            marks.forEach(function (m) { rs += m[2]; });
+            const rb = Math.max(2, Math.round(rs / marks.length * 0.35));
+            const Dl = new Float32Array(N * 3), tmp = new Float32Array(N * 3);
+            for (let y = 0; y < bh; y++) {           // 가로 상자 평균
+                for (let k = 0; k < 3; k++) {
+                    let acc = 0;
+                    for (let x = -rb; x <= rb; x++) acc += D[(y * bw + Math.max(0, Math.min(bw - 1, x))) * 4 + k];
+                    for (let x = 0; x < bw; x++) {
+                        tmp[(y * bw + x) * 3 + k] = acc / (2 * rb + 1);
+                        acc += D[(y * bw + Math.min(bw - 1, x + rb + 1)) * 4 + k] - D[(y * bw + Math.max(0, x - rb)) * 4 + k];
+                    }
+                }
+            }
+            for (let x = 0; x < bw; x++) {           // 세로 상자 평균
+                for (let k = 0; k < 3; k++) {
+                    let acc = 0;
+                    for (let y = -rb; y <= rb; y++) acc += tmp[(Math.max(0, Math.min(bh - 1, y)) * bw + x) * 3 + k];
+                    for (let y = 0; y < bh; y++) {
+                        Dl[(y * bw + x) * 3 + k] = acc / (2 * rb + 1);
+                        acc += tmp[(Math.min(bh - 1, y + rb + 1) * bw + x) * 3 + k] - tmp[(Math.max(0, y - rb) * bw + x) * 3 + k];
+                    }
+                }
+            }
+            const lum = (r, g2, b) => 0.299 * r + 0.587 * g2 + 0.114 * b;
+            const sm = (e0, e1, v) => { const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+            for (let i = 0; i < N; i++) {
+                const a = A[i];
+                if (a <= 0) continue;
+                const o = i * 4, q = i * 3;
+                const fL = lum(Fc[o], Fc[o + 1], Fc[o + 2]);
+                const dL = lum(Dl[q], Dl[q + 1], Dl[q + 2]);
+                const pL = lum(D[o], D[o + 1], D[o + 2]);
+                // 1) 그늘: 피부여야 할 밝기보다 어두운 만큼만 비율로 밝힌다 (밝은 곳은 그대로)
+                const shade = sm(0.01, 0.06, (fL - dL) / Math.max(1, fL));
+                // 2) 가는 털: 둘레 평균보다 확 어두운 픽셀
+                const hair = sm(0.05, 0.16, (dL - pL) / Math.max(1, dL));
+                const nz = grain * rnd() * 1.4;
+                for (let k = 0; k < 3; k++) {
+                    const v = D[o + k];
+                    const ratio = Math.max(1, Math.min(1.8, Fc[o + k] / Math.max(1, Dl[q + k])));
+                    let t = v * (1 + (ratio - 1) * shade);                   // 결은 살리고 밝기만
+                    t = t * (1 - hair) + (Fc[o + k] + nz) * hair;            // 털 자리는 피부로
+                    D[o + k] = Math.max(0, Math.min(255, v * (1 - a) + t * a));
+                }
+            }
+            g.putImageData(im, x0, y0);
         }
 
         // 사진마다 한 번만 만든다 (맨얼굴·이어 그린 밑그림 각각). 조절바를 끌 때는
@@ -480,6 +1071,14 @@
                 curLRot: curLRot,
                 curRRot: curRRot,
                 curPeak: curPeak,
+                curHead: curHead,
+                curDeep: curDeep,
+                curTail: curTail,
+                curArch: curArch,
+                curArchShape: curArchShape,
+                // 붓질은 같은 배열에 점을 더해 가므로 꼭 복사해 둔다 (아니면 '이전 상태' 도 같이 바뀌어 되돌리기가 안 된다)
+                eraseMarks: { left: eraseMarks.left.slice(), right: eraseMarks.right.slice() },
+                healMarks: healMarks.slice(),
                 sideAdj: JSON.parse(JSON.stringify(sideAdj)),
                 curHex: curHex,
                 curBright: curBright,
@@ -563,6 +1162,13 @@
                 curLRot = st.curLRot;
                 curRRot = st.curRRot;
                 curPeak = st.curPeak || 0;
+                curHead = (st.curHead !== undefined) ? st.curHead : 100;
+                curDeep = st.curDeep || 0;
+                curTail = st.curTail || 0;
+                curArch = st.curArch || 0;
+                curArchShape = st.curArchShape || 0;
+                eraseMarks = st.eraseMarks ? JSON.parse(JSON.stringify(st.eraseMarks)) : { left: [], right: [] };
+                healMarks = st.healMarks ? JSON.parse(JSON.stringify(st.healMarks)) : [];
                 sideAdj = st.sideAdj ? JSON.parse(JSON.stringify(st.sideAdj)) : { left: zeroSide(), right: zeroSide() };
                 curHex = st.curHex;
                 curBright = st.curBright;
@@ -598,6 +1204,10 @@
             }
         }
 
+        // 작업 이어하기 (2026-11-16) — 앱 본체가 조절값을 기기에 적어 두었다가, 앱이 다시 뜨면 돌려준다
+        window.__blGetState = function () { return captureStateSnapshot(); };
+        window.__blSetState = function (st) { if (st && st.leftPos && st.rightPos) applyStateSnapshot(st); };
+
         function undoAction() {
             flushPendingInteraction();
             if (undoStack.length === 0) return;
@@ -623,6 +1233,67 @@
             if (btnR) btnR.disabled = (redoStack.length === 0);
         }
 
+        function updateEraseUi() {
+            const b = document.getElementById('btnEraseMode');
+            if (b) {
+                b.classList.toggle('is-on', eraseMode);
+                b.textContent = eraseMode ? '🧽 지우개 켜짐 (누르면 끄기)' : '🧽 디자인 지우개 켜기';
+            }
+            const c = document.getElementById('btnEraseClear');
+            if (c) c.disabled = !(eraseMarks.left.length || eraseMarks.right.length);
+            document.querySelectorAll('.btn-heal-mode').forEach(function (hb) {
+                hb.classList.toggle('is-on', healMode);
+                hb.textContent = healMode ? '🩹 잔흔 지우기 켜짐 (누르면 끄기)' : '🩹 기존 눈썹 잔흔 지우기';
+            });
+            const hc = document.getElementById('btnHealClear');
+            if (hc) hc.disabled = !healMarks.length;
+            canvas.classList.toggle('erase-on', eraseMode || healMode);
+        }
+
+        /** 잔흔 지우기: 화면 자리(캔버스 좌표) → 사진 픽셀 자리에 붓 자국을 더한다 */
+        const HEAL_R = [0, 0.006, 0.010, 0.015, 0.022, 0.032];
+        function healAt(x, y) {
+            const w = bgImg.naturalWidth || bgImg.width || canvas.width;
+            const k = w / canvas.width;
+            const r = (HEAL_R[healSize] || 0.015) * w;
+            const px = x * k, py = y * k;
+            const last = healMarks[healMarks.length - 1];
+            if (!last || Math.hypot(last[0] - px, last[1] - py) > r / 3) {
+                healMarks.push([Math.round(px * 10) / 10, Math.round(py * 10) / 10, Math.round(r * 10) / 10]);
+                invalidateBgFilter();
+            }
+            eraseCursor = { x: x, y: y, r: r / k };
+            requestDraw();
+        }
+        function brushAt(x, y) { if (healMode) healAt(x, y); else eraseAt(x, y); }
+
+        /** 지우개: 화면 자리(사진 좌표) → 그 눈썹 상자 안 비율 자리에 지운 점을 더한다 */
+        function eraseAt(x, y) {
+            const sides = (browMoveTarget === 'left' || browMoveTarget === 'right') ? [browMoveTarget] : ['left', 'right'];
+            let best = null, bd = Infinity;
+            sides.forEach(function (sd) {
+                const g = browGeom(sd);
+                const dx = x - g.x, dy = y - g.y, a = -g.rot * Math.PI / 180;
+                const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
+                const u = lx / g.w, v = ly / g.h;
+                const d = Math.hypot(u, v * g.h / g.w);
+                if (Math.abs(u) < 0.6 && Math.abs(v) < 1.2 && d < bd) { bd = d; best = { sd: sd, u: u, v: v, g: g }; }
+            });
+            const R = [0, 0.05, 0.08, 0.12, 0.18, 0.26][eraseSize] || 0.12;   // 눈썹 높이 대비
+            if (best) {
+                const r = R * best.g.h / best.g.w;
+                const arr = eraseMarks[best.sd];
+                const last = arr[arr.length - 1];
+                // 너무 촘촘하면 건너뛴다 (반지름의 1/3 보다 가까우면)
+                if (!last || Math.hypot(last[0] - best.u, (last[1] - best.v) * best.g.h / best.g.w) > r / 3) {
+                    arr.push([+best.u.toFixed(4), +best.v.toFixed(4), +r.toFixed(4)]);
+                }
+            }
+            const gg = browGeom('left');
+            eraseCursor = { x: x, y: y, r: R * gg.h };
+            requestDraw();
+        }
+
         function syncAllControlsFromState() {
             const setVal = (id, val, suffix) => {
                 const el = document.getElementById(id);
@@ -643,6 +1314,16 @@
             setVal('rngOpacity', sv(curOpacity, 'opacity'), '%');
             setVal('rngNatBrow', curNatBrow, '%');
             setVal('rngRound', sv(curRound, 'round'), '%');
+            setVal('rngHead', sd ? curHead + (sideAdj[sd].head || 0) : curHead, '%');
+            setVal('rngDeep', sd ? curDeep + (sideAdj[sd].deep || 0) : curDeep, '%');
+            setVal('rngTail', sd ? curTail + (sideAdj[sd].tail || 0) : curTail, '%');
+            setVal('rngArch', sd ? curArch + (sideAdj[sd].arch || 0) : curArch, '%');
+            {
+                const sv2 = sd ? curArchShape + (sideAdj[sd].archShape || 0) : curArchShape;
+                const el = document.getElementById('rngArchShape'); if (el) el.value = sv2;
+                const vEl = document.getElementById('valArchShape'); if (vEl) vEl.innerText = archShapeLabel(sv2);
+            }
+            updateEraseUi();
             {
                 const pv = sv(curPeak, 'peak');
                 const el = document.getElementById('rngPeak'); if (el) el.value = pv;
@@ -1019,15 +1700,16 @@
 
                 if (isLReady && isRReady) {
                     // 왼쪽 그림은 꼬리가 왼쪽, 오른쪽 그림은 꼬리가 오른쪽
-                    const drawLImg = peakWarp(getProcessedEyebrow(rawLImg, curHex, gL.round), rawLImg, gL.peak, true, 'L' + curHex + gL.round + (rawLImg.src || '').length);
-                    const drawRImg = peakWarp(getProcessedEyebrow(rawRImg, curHex, gR.round), rawRImg, gR.peak, false, 'R' + curHex + gR.round + (rawRImg.src || '').length);
+                    const kL = 'L' + curHex + gL.round + (rawLImg.src || '').length, kR = 'R' + curHex + gR.round + (rawRImg.src || '').length;
+                    const drawLImg = applyErase(archWarp(shapeExtra(peakWarp(getProcessedEyebrow(rawLImg, curHex, gL.round), rawLImg, gL.peak, true, kL), rawLImg, gL, true, kL), gL, true, kL), eraseMarks.left);
+                    const drawRImg = applyErase(archWarp(shapeExtra(peakWarp(getProcessedEyebrow(rawRImg, curHex, gR.round), rawRImg, gR.peak, false, kR), rawRImg, gR, false, kR), gR, false, kR), eraseMarks.right);
 
                     // 왼쪽 눈썹
                     ctx.save();
                     ctx.translate(gL.x, gL.y);
                     ctx.rotate(gL.rot * Math.PI / 180.0);
                     ctx.globalAlpha = gL.alpha;
-                    ctx.drawImage(drawLImg, -gL.w / 2.0, -gL.h / 2.0, gL.w, gL.h);
+                    drawBrowImg(ctx, drawLImg, gL);
                     ctx.restore();
 
                     // 오른쪽 눈썹
@@ -1035,8 +1717,18 @@
                     ctx.translate(gR.x, gR.y);
                     ctx.rotate(gR.rot * Math.PI / 180.0);
                     ctx.globalAlpha = gR.alpha;
-                    ctx.drawImage(drawRImg, -gR.w / 2.0, -gR.h / 2.0, gR.w, gR.h);
+                    drawBrowImg(ctx, drawRImg, gR);
                     ctx.restore();
+
+                    // 지우는 중: 손가락 자리에 지우개 크기 동그라미
+                    if (isErasing && eraseCursor) {
+                        ctx.save();
+                        ctx.strokeStyle = 'rgba(255,255,255,.9)';
+                        ctx.lineWidth = Math.max(1, 1.5 / zoomF);
+                        ctx.setLineDash([4 / zoomF, 3 / zoomF]);
+                        ctx.beginPath(); ctx.arc(eraseCursor.x, eraseCursor.y, eraseCursor.r, 0, Math.PI * 2); ctx.stroke();
+                        ctx.restore();
+                    }
 
                     if (Date.now() < peakGuideUntil) drawPeakGuides(gL, gR, zoomF);
                 }
@@ -1051,10 +1743,10 @@
                     const rx = browGeom('right').x;
 
                     if (activeBrowDrag === 'left' || activeBrowDrag === 'both') {
-                        ctx.strokeRect(lx - gL.w/2 - 4, leftPos.y - gL.h/2 - 4, gL.w + 8, gL.h + 8);
+                        ctx.strokeRect(lx - gL.w/2 - 4, gL.y - gL.h/2 - 4, gL.w + 8, gL.h + 8);
                     }
                     if (activeBrowDrag === 'right' || activeBrowDrag === 'both') {
-                        ctx.strokeRect(rx - gR.w/2 - 4, rightPos.y - gR.h/2 - 4, gR.w + 8, gR.h + 8);
+                        ctx.strokeRect(rx - gR.w/2 - 4, gR.y - gR.h/2 - 4, gR.w + 8, gR.h + 8);
                     }
                     
                     if (activeBrowDrag === 'both') {
@@ -1147,7 +1839,7 @@
                             // 3) 상단 비율 배지 (흰색 테두리 & 2배 텍스트)
                             ctx.save();
                             ctx.globalAlpha = Math.min(1.0, guideAlpha + 0.15);
-                            const summaryText = `📐 ${ratio1.toFixed(0)}% : ${ratio2.toFixed(0)}% (1:${ratioStr})`;
+                            const summaryText = `${ratio1.toFixed(0)}% : ${ratio2.toFixed(0)}% (1:${ratioStr})`;
                             ctx.font = 'bold ' + Math.max(20, Math.round(23 / zoomF)) + 'px Pretendard, sans-serif';
                             const textW = ctx.measureText(summaryText).width;
                             const badgeX = (minX + maxX) / 2.0;
@@ -1241,7 +1933,7 @@
                         // 우측 높이 비율 요약 배지 (2배 확대)
                         ctx.save();
                         ctx.globalAlpha = Math.min(1.0, guideAlpha + 0.15);
-                        const hSummaryText = `📐 높이 ${hRatio1.toFixed(0)}% : ${hRatio2.toFixed(0)}% (1:${hRatioStr})`;
+                        const hSummaryText = `높이 ${hRatio1.toFixed(0)}% : ${hRatio2.toFixed(0)}% (1:${hRatioStr})`;
                         ctx.font = 'bold ' + Math.max(20, Math.round(23 / zoomF)) + 'px Pretendard, sans-serif';
                         const textW = ctx.measureText(hSummaryText).width;
 
@@ -1347,6 +2039,8 @@
             return { zoom: curImgZoom, panX: curImgPanX, panY: curImgPanY };
         };
 
+        /** 🔺 산 모양 값 글자 — 0 기본 · - 둥글게 · + 각지게 */
+        function archShapeLabel(v) { v = Math.round(v); return !v ? '기본' : v < 0 ? '둥글게 ' + (-v) : '각지게 ' + v; }
         function peakLabel(v) {
             v = Math.round(v);
             return v === 0 ? '기본' : (v < 0 ? '앞으로 ' + (-v) + '%' : '뒤로 ' + v + '%');
@@ -1653,6 +2347,70 @@
                 requestDraw();
             };
 
+            // 🌱 앞머리 진하기 · ↘️ 꼬리 내리기 — [왼쪽]/[오른쪽] 을 고르면 그쪽만
+            [['rngHead', 'head', '%'], ['rngTail', 'tail', '%'], ['rngDeep', 'deep', '%'], ['rngArch', 'arch', '%'], ['rngArchShape', 'archShape', '']].forEach(function (d) {
+                const el = document.getElementById(d[0]);
+                if (!el) return;
+                bindSliderHistory(el);
+                el.oninput = function () {
+                    onSliderInputStart();
+                    const v = parseFloat(this.value);
+                    const side = sliderSide();
+                    if (d[1] === 'head') { if (side) sideAdj[side].head = v - curHead; else curHead = v; }
+                    else if (d[1] === 'deep') { if (side) sideAdj[side].deep = v - curDeep; else curDeep = v; }
+                    else if (d[1] === 'arch') { if (side) sideAdj[side].arch = v - curArch; else curArch = v; }
+                    else if (d[1] === 'archShape') { if (side) sideAdj[side].archShape = v - curArchShape; else curArchShape = v; }
+                    else { if (side) sideAdj[side].tail = v - curTail; else curTail = v; }
+                    document.getElementById('val' + d[0].replace('rng', '')).innerText = d[1] === 'archShape' ? archShapeLabel(v) : v + d[2];
+                    requestDraw();
+                };
+            });
+
+            // 🧽 디자인 지우개
+            const btnHeal = document.getElementById('btnHealMode');
+            if (btnHeal) btnHeal.onclick = function () {
+                healMode = !healMode;
+                if (healMode) eraseMode = false;
+                updateEraseUi();
+                showToast(healMode ? '🩹 잔흔 지우기 켜짐 — 남은 자국을 문지르면 주변 피부로 메워집니다' : '✋ 잔흔 지우기 꺼짐');
+            };
+            const rngHeal = document.getElementById('rngHealSize');
+            if (rngHeal) rngHeal.oninput = function () {
+                healSize = parseFloat(this.value);
+                document.getElementById('valHealSize').innerText = ['', '아주 작게', '작게', '보통', '크게', '아주 크게'][healSize] || healSize;
+            };
+            const btnHealClear = document.getElementById('btnHealClear');
+            if (btnHealClear) btnHealClear.onclick = function () {
+                if (!healMarks.length) return;
+                recordHistory();
+                healMarks = [];
+                invalidateBgFilter();
+                updateEraseUi();
+                requestDraw();
+                showToast('↺ 잔흔 지운 곳을 모두 원래대로 되돌렸습니다.');
+            };
+            const btnErase = document.getElementById('btnEraseMode');
+            if (btnErase) btnErase.onclick = function () {
+                eraseMode = !eraseMode;
+                if (eraseMode) healMode = false;
+                updateEraseUi();
+                showToast(eraseMode ? '🧽 지우개 켜짐 — 디자인을 문지르면 지워집니다 (두 손가락은 확대)' : '✋ 지우개 꺼짐 — 다시 눈썹을 끌어 옮길 수 있습니다');
+            };
+            const rngErase = document.getElementById('rngEraseSize');
+            if (rngErase) rngErase.oninput = function () {
+                eraseSize = parseFloat(this.value);
+                document.getElementById('valEraseSize').innerText = ['', '아주 작게', '작게', '보통', '크게', '아주 크게'][eraseSize] || eraseSize;
+            };
+            const btnEraseClear = document.getElementById('btnEraseClear');
+            if (btnEraseClear) btnEraseClear.onclick = function () {
+                if (!eraseMarks.left.length && !eraseMarks.right.length) return;
+                recordHistory();
+                eraseMarks = { left: [], right: [] };
+                updateEraseUi();
+                requestDraw();
+                showToast('↺ 지운 부분을 모두 되살렸습니다.');
+            };
+
             rngLRot.oninput = function() {
                 onSliderInputStart();
                 curLRot = parseFloat(this.value);
@@ -1720,6 +2478,7 @@
                 curScale = 100; curWidth = 100; curHeight = 100;
                 curRot = 0; curSpacing = 0; curVert = 0; curOpacity = 85; curNatBrow = 100;
                 curRound = 0; curLRot = 0; curRRot = 0; curPeak = 0;
+                curHead = 100; curDeep = 0; curTail = 0; curArch = 0; curArchShape = 0; eraseMarks = { left: [], right: [] }; healMarks = [];
                 sideAdj = { left: zeroSide(), right: zeroSide() };
 
                 curBright = 100; curContrast = 100; curSaturate = 100;
@@ -1952,8 +2711,50 @@
 
 
 
+
+            /**
+             * 사진 오른쪽 아래에 이 앱을 산 상호를 찍는다 (2026-10-30).
+             * 할인받은 묶음 키를 다른 매장이 빌려 쓰면 그 매장 고객 사진에 남의 가게 이름이 찍힌다.
+             * 정상 구매자에게는 상담 사진이 곧 매장 홍보가 된다. 안내 띠를 잘라 내도 남도록 사진 안에 둔다.
+             */
+            function stampShop(c2, w, h) {
+                const shop = (window.CFG && CFG.owner_shop) || '';
+                if (!shop) return;
+                const t = '© ' + shop;
+                let fs = Math.max(13, Math.round(w * 0.026));
+                c2.save();
+                c2.font = '700 ' + fs + 'px Pretendard, "Malgun Gothic", sans-serif';
+                while (c2.measureText(t).width > w * 0.6 && fs > 10) { fs--; c2.font = '700 ' + fs + 'px Pretendard, "Malgun Gothic", sans-serif'; }
+                c2.textAlign = 'right';
+                c2.textBaseline = 'bottom';
+                const x = w - Math.round(fs * 0.8), y = h - Math.round(fs * 0.6);
+                c2.shadowColor = 'rgba(0,0,0,.55)';
+                c2.shadowBlur = Math.max(2, fs * 0.25);
+                c2.fillStyle = 'rgba(255,255,255,.82)';
+                c2.fillText(t, x, y);
+                c2.restore();
+            }
+
+            /** 사진 왼쪽 위 이름표 */
+            function drawTag(c2, text, x0, y0, w) {
+                const fs = Math.max(14, Math.round(w * 0.03));
+                c2.save();
+                c2.font = '800 ' + fs + 'px Pretendard, "Malgun Gothic", sans-serif';
+                const tw = Math.min(w - fs * 2, c2.measureText(text).width + fs * 1.4), th = fs * 1.9;
+                const x = x0 + fs * 0.7, y = y0 + fs * 0.7;
+                c2.fillStyle = 'rgba(20,16,26,.82)';
+                c2.beginPath();
+                if (c2.roundRect) c2.roundRect(x, y, tw, th, th / 2); else c2.rect(x, y, tw, th);
+                c2.fill();
+                c2.fillStyle = '#F3D774';
+                c2.textAlign = 'left'; c2.textBaseline = 'middle';
+                c2.fillText(text, x + fs * 0.7, y + th / 2, tw - fs * 1.4);
+                c2.restore();
+            }
+
             function renderWatermark(ctx, width, startY, height) {
-                const line1 = '⚠️ [시술 상담 안내] 본 이미지는 디자인 상담을 위한 가상 시뮬레이션이며';
+                const shopTag = (window.CFG && CFG.owner_shop) ? CFG.owner_shop + ' · ' : '';
+                const line1 = '[' + shopTag + '시술 상담 안내] 본 이미지는 디자인 상담을 위한 가상 시뮬레이션이며';
                 const line2 = '실제 시술 후 모양, 색상 및 결과와 차이가 있을 수 있습니다.';
 
                 // 배너 배경 및 상단 골드 라인
@@ -1966,6 +2767,10 @@
                 // 반응형 폰트 크기 계산 (화면 폭에 맞춰 짤리지 않게 자동 축소)
                 let fontSize = Math.max(12, Math.min(22, Math.round(width * 0.028)));
                 ctx.font = '600 ' + fontSize + 'px Pretendard, "Malgun Gothic", sans-serif';
+                while ((ctx.measureText(line1).width > (width - 24) || ctx.measureText(line2).width > (width - 24)) && fontSize > 9) {
+                    fontSize--;
+                    ctx.font = '600 ' + fontSize + 'px Pretendard, "Malgun Gothic", sans-serif';
+                }
                 ctx.fillStyle = '#C8C4BE';
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
@@ -2016,6 +2821,7 @@
                 expCtx.fillStyle = '#181614';
                 expCtx.fillRect(0, 0, w, h + footerH);
                 expCtx.drawImage(canvas, 0, 0, w, h);
+                stampShop(expCtx, w, h);
 
                 // 2) 하단 2줄 법적 안내문 워터마크 배너
                 renderWatermark(expCtx, w, h, footerH);
@@ -2074,6 +2880,10 @@
                 
                 // 우측: 실시간 변형된 캔버스
                 cCtx.drawImage(canvas, w + 24, 75, w, h);
+                cCtx.save(); cCtx.translate(w + 24, 75); stampShop(cCtx, w, h); cCtx.restore();
+                // 위에 기법 이름표 (2026-10-30)
+                drawTag(cCtx, '시술 전', 0, 75, w);
+                drawTag(cCtx, '예상 디자인 · ' + window.__blTech(), w + 24, 75, w);
 
                 // 하단 2줄 워터마크 안내 배너
                 renderWatermark(cCtx, compCanvas.width, h + 80, footerH);
@@ -2342,7 +3152,7 @@
                             URL.revokeObjectURL(blobUrl);
                         } catch(e) {}
                     }, 2500);
-                    showToast('✅ 이미지가 다운로드되었습니다!');
+                    showToast('✅ 이미지가 다운로드되었습니다');
                     return;
                 }
             } catch(e) {}
@@ -2357,7 +3167,7 @@
                 setTimeout(() => {
                     try { document.body.removeChild(link); } catch(e) {}
                 }, 1000);
-                showToast('✅ 이미지가 다운로드되었습니다!');
+                showToast('✅ 이미지가 다운로드되었습니다');
             } catch(err) {
                 window.open(src, '_blank');
             }
@@ -2443,9 +3253,9 @@
 
         const btnClearHistory = document.getElementById('btnClearHistory');
         if (btnClearHistory) {
-            btnClearHistory.onclick = function() {
+            btnClearHistory.onclick = async function() {
                 if (historyItems.length === 0) return;
-                if (confirm('저장된 눈썹 디자인 상담 히스토리 내역을 모두 비우시겠습니까?')) {
+                if (await (window.pmusConfirm || window.confirm)('저장된 눈썹 디자인 상담 히스토리 내역을 모두 비우시겠습니까?')) {
                     historyItems.length = 0;
                     syncGlobalMemoryCache([]);
                     try {
@@ -2555,6 +3365,11 @@
                     return;
                 }
 
+                if (eraseMode || healMode) {
+                    isErasing = true;
+                    brushAt(pos.x, pos.y);
+                    return;
+                }
                 // 🖱️ 좌클릭: 눈썹 위치 이동
                 activeBrowDrag = determineActiveBrowDrag(pos);
                 isDragging = true;
@@ -2577,6 +3392,11 @@
         });
 
         window.addEventListener('mousemove', function(e) {
+            if (isErasing) {
+                const pos = getMousePos(e);
+                brushAt(pos.x, pos.y);
+                return;
+            }
             if (isPanningPhoto) {
                 const dx = e.clientX - startPanMouseX;
                 const dy = e.clientY - startPanMouseY;
@@ -2662,6 +3482,7 @@
         });
 
         window.addEventListener('mouseup', function(e) {
+            if (isErasing) { isErasing = false; eraseCursor = null; updateEraseUi(); requestDraw(); }
             if (interactionInitialState) {
                 if (isStateDifferent(interactionInitialState, captureStateSnapshot())) {
                     recordHistory(interactionInitialState);
@@ -2756,6 +3577,23 @@
         let initialPanX = 0;
         let initialPanY = 0;
 
+        // 🔄 두 손가락 비틀기 → 눈썹 회전 (2026-10-27 현장 피드백: 조절바로 각도 맞추기가 오래 걸림)
+        // 처음 움직임이 '비틀기' 쪽이면 회전으로, '벌리기' 쪽이면 지금처럼 사진 확대로 정한다.
+        let pinchMode = null;          // null | 'zoom' | 'rotate'
+        let initialPinchAngle = 0;
+        let rotateTarget = 'both';
+        let rotStart = { L: 0, R: 0 };
+        function getTouchAngle(t1, t2) { return Math.atan2(t2.clientY - t1.clientY, t2.clientX - t1.clientX) * 180 / Math.PI; }
+        function toImgPt(t) {
+            const rect = canvas.getBoundingClientRect();
+            const rawX = (t.clientX - rect.left) * (canvas.width / rect.width);
+            const rawY = (t.clientY - rect.top) * (canvas.height / rect.height);
+            const zoomF = curImgZoom / 100.0;
+            return { x: (rawX - canvas.width / 2.0 - curImgPanX) / zoomF + canvas.width / 2.0,
+                     y: (rawY - canvas.height / 2.0 - curImgPanY) / zoomF + canvas.height / 2.0 };
+        }
+        const wrap180 = (a) => { while (a > 180) a -= 360; while (a < -180) a += 360; return a; };
+
         function getTouchDist(t1, t2) {
             const dx = t1.clientX - t2.clientX;
             const dy = t1.clientY - t2.clientY;
@@ -2772,7 +3610,14 @@
         canvas.addEventListener('touchstart', function(e) {
             if (!interactionInitialState) interactionInitialState = captureStateSnapshot();
 
-            if (e.touches.length === 1) {
+            if (e.touches.length === 1 && (eraseMode || healMode)) {
+                isPinching = false;
+                isDragging = false;
+                isErasing = true;
+                const q = toImgPt(e.touches[0]);
+                brushAt(q.x, q.y);
+                if (e.cancelable) e.preventDefault();
+            } else if (e.touches.length === 1) {
                 isPinching = false;
                 const touch = e.touches[0];
                 const rect = canvas.getBoundingClientRect();
@@ -2786,7 +3631,17 @@
                 requestDraw();
             } else if (e.touches.length === 2) {
                 isDragging = false;
+                if (isErasing) { isErasing = false; eraseCursor = null; }
                 isPinching = true;
+                pinchMode = null;
+                initialPinchAngle = getTouchAngle(e.touches[0], e.touches[1]);
+                {
+                    const a = toImgPt(e.touches[0]), b = toImgPt(e.touches[1]);
+                    rotateTarget = (browMoveTarget === 'left' || browMoveTarget === 'right') ? browMoveTarget
+                        : (browMoveTarget === 'auto' ? determineActiveBrowDrag({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }) : 'both');
+                    if (rotateTarget === 'auto') rotateTarget = 'both';
+                }
+                rotStart = { L: curLRot, R: curRRot };
                 initialPinchDist = getTouchDist(e.touches[0], e.touches[1]);
                 initialPinchZoom = curImgZoom;
                 const mid = getTouchMid(e.touches[0], e.touches[1]);
@@ -2798,10 +3653,35 @@
         }, { passive: false });
 
         canvas.addEventListener('touchmove', function(e) {
+            if (isErasing && e.touches.length === 1) {
+                if (e.cancelable) e.preventDefault();
+                const q = toImgPt(e.touches[0]);
+                brushAt(q.x, q.y);
+                return;
+            }
             if (isPinching && e.touches.length === 2) {
                 if (e.cancelable) e.preventDefault();
                 const currentDist = getTouchDist(e.touches[0], e.touches[1]);
-                if (initialPinchDist > 0) {
+                const dAng = wrap180(getTouchAngle(e.touches[0], e.touches[1]) - initialPinchAngle);
+                if (!pinchMode && initialPinchDist > 0) {
+                    const sc = Math.abs(currentDist / initialPinchDist - 1);
+                    if (Math.abs(dAng) > 12 && sc < 0.15) pinchMode = 'rotate';
+                    else if (sc > 0.12) pinchMode = 'zoom';
+                }
+                if (pinchMode === 'rotate') {
+                    // 손가락을 돌린 만큼 그대로 (360도 어느 쪽이든). [함께] 는 두 눈썹을 거울처럼.
+                    const d = Math.round(dAng * 2) / 2;
+                    if (rotateTarget === 'left') curLRot = wrap180(rotStart.L + d);
+                    else if (rotateTarget === 'right') curRRot = wrap180(rotStart.R + d);
+                    else { curLRot = wrap180(rotStart.L + d); curRRot = wrap180(rotStart.R - d); }
+                    const vl = document.getElementById('valLRot'), vr = document.getElementById('valRRot');
+                    const rl = document.getElementById('rngLRot'), rr = document.getElementById('rngRRot');
+                    if (rl) rl.value = curLRot; if (vl) vl.innerText = curLRot + '°';
+                    if (rr) rr.value = curRRot; if (vr) vr.innerText = curRRot + '°';
+                    requestDraw();
+                    return;
+                }
+                if (pinchMode === 'zoom' && initialPinchDist > 0) {
                     const factor = currentDist / initialPinchDist;
                     curImgZoom = Math.min(300, Math.max(50, Math.round(initialPinchZoom * factor)));
                     
@@ -2868,12 +3748,18 @@
                 interactionInitialState = null;
             }
 
+            if (isErasing && e.touches.length === 0) {
+                isErasing = false; eraseCursor = null; updateEraseUi();
+            }
             if (e.touches.length === 0) {
                 isDragging = false;
                 isPinching = false;
+                pinchMode = null;
                 requestDraw();
             } else if (e.touches.length === 1) {
                 isPinching = false;
+                pinchMode = null;
+                if (eraseMode || healMode) return;   // 지우개 중엔 남은 한 손가락으로 눈썹을 옮기지 않는다
                 const touch = e.touches[0];
                 const rect = canvas.getBoundingClientRect();
                 const rawX = (touch.clientX - rect.left) * (canvas.width / rect.width);

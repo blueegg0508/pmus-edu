@@ -10,13 +10,13 @@
  * =========================================================================
  */
 
-import { initFaceLandmarker, detectFaceGeometry, detectLipLandmarks, standardLipLandmarks, engineStatus } from "./face-detect.js?v=106";
-import { buildEyebrowConfig, lastCanvasRequest } from "./prepare-eyebrow.js?v=106";
-import * as License from "./license.js?v=106";
-import * as Custom from "./custom-designs.js?v=106";
-import * as Update from "./update.js?v=106";
+import { initFaceLandmarker, detectFaceGeometry, detectLipLandmarks, standardLipLandmarks, detectPose, engineStatus } from "./face-detect.js?v=212";
+import { buildEyebrowConfig, lastCanvasRequest } from "./prepare-eyebrow.js?v=212";
+import * as License from "./license.js?v=212";
+import * as Custom from "./custom-designs.js?v=212";
+import * as Update from "./update.js?v=212";
 
-const BUILD = "106";                   // 에셋 캐시 무효화용 (수정 시 올릴 것)
+const BUILD = "212";                   // 에셋 캐시 무효화용 (수정 시 올릴 것)
 /**
  * 작업용 사진의 최대 변 길이.
  *
@@ -81,7 +81,11 @@ function saveStandardLipOnly(v) {
  *  현장에서는 대부분 퀵으로 쓰고, 세부 작업이 필요할 때만 메뉴얼로 넘어간다.
  *  지난번에 메뉴얼로 끝냈다고 다음 손님까지 메뉴얼로 시작할 이유는 없다. */
 function loadEditMode() {
-    return "quick";
+    // 프로그램 설정의 '시작 방식' (2026-11-17). 고르지 않았으면 예전처럼 퀵.
+    try {
+        const shop = JSON.parse(localStorage.getItem("pmus.shop") || "{}");
+        return shop && shop.start === "manual" ? "manual" : "quick";
+    } catch (e) { return "quick"; }
 }
 function saveEditMode() { /* 켤 때마다 퀵으로 시작하므로 남겨둘 것이 없다 */ }
 
@@ -281,10 +285,25 @@ function bailToSettings(msg) {
     if (msg) toast(msg, 4000);
 }
 
+let i18nJsText = null;
+/** 편집 화면(iframe) <head> 에 넣을 언어팩 — 고른 언어 · 사전 · i18n.js */
+async function i18nFrameHead() {
+    const I = window.PMUS_I18N;
+    if (!I || I.lang === "ko") return "";
+    try { await I.ready; } catch (e) { /* 사전을 못 받았으면 한국어로 */ }
+    const d = I.dict();
+    if (!d) return "";
+    if (i18nJsText === null) i18nJsText = await fetchText("js/i18n.js").catch(() => "");
+    if (!i18nJsText) return "";
+    // </script> 가 글자 속에 있으면 문서가 끊기므로 < 를 바꿔 둔다
+    const json = JSON.stringify(d).replace(/</g, "\\u003c");
+    return `<script>window.__I18N_LANG=${JSON.stringify(I.lang)};window.__I18N_DICT=${json};<\/script><script>${i18nJsText}<\/script>`;
+}
+
 async function mountSimulator(kind, cfg) {
     // 파일을 받아오는 동안에도 화면을 벗어날 수 있다. 받아온 뒤 한 번 더 본다.
     const my = renderToken;
-    const [css, markup, js, muiCss, muiJs, helperJs] = await Promise.all([
+    const [css, markup, js, muiCss, muiJs, helperJs, iconJs] = await Promise.all([
         fetchText(`css/${kind}.css`),
         fetchText(`js/${kind}-markup.html`),
         fetchText(`js/${kind}-canvas.js`),
@@ -292,20 +311,34 @@ async function mountSimulator(kind, cfg) {
         fetchText("js/mobile-ui.js"),
         // 원래 눈썹을 흐리게 하는 계산. 캔버스 JS 가 바로 쓰므로 그보다 먼저 싣는다.
         kind === "brow" ? fetchText("js/brow-erase.js") : Promise.resolve(""),
+        // 이모지 → 선 아이콘 (앱 화면과 같은 표)
+        fetchText("js/line-icons.js"),
     ]);
+    // 언어팩 (2026-11-20) — 편집 화면에도 같은 사전을 실어 보낸다. 한국어면 아무것도 싣지 않는다.
+    const i18nHead = await i18nFrameHead();
+    // 앱 안 알림창 (주소가 안 보이는 확인 · 경고 창) — 편집 화면에도 같은 것을
+    const dialogJs = await fetchText("js/dialog.js").catch(() => "");
 
     // 이번 마운트의 번호. **문서 문자열을 만들기 전에** 넣어야 한다.
     // CFG 는 아래에서 JSON 으로 굳어 iframe 안에 박히므로, 그 뒤에 넣으면
     // 시뮬레이터는 번호를 모른 채 뜨고 준비 완료 신호가 전부 걸러진다.
     cfg.mount_gen = ++mountGen;
+    // 작업 이어하기 — 되살릴 조절값이 있으면 이번 편집 화면에만 실어 보낸다
+    if (pendingRestore && pendingRestore.kind === kind) {
+        cfg.restore = pendingRestore.state;
+        SESS.sim = { kind: kind, gen: mountGen, state: pendingRestore.state };
+    }
+    pendingRestore = null;
+    // 저장 사진에 찍을 상호 (2026-10-30 — 묶음 할인 키를 다른 매장이 빌려 쓰지 못하게, 정상 구매자에게는 홍보)
+    cfg.owner_shop = ownerShopLabel();
 
     // 모바일 재배치 레이어는 캔버스 JS 가 전부 실행된 뒤에 붙여야
     // 기존 컨트롤의 이벤트 핸들러가 살아 있는 상태로 이동시킬 수 있다.
     const sa = safeAreaInsets();
     let doc = `<!DOCTYPE html>
-<html lang="ko"><head><meta charset="utf-8">
+<html lang="ko" translate="no" class="notranslate"><head><meta charset="utf-8"><meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<style>:root{--sa-top:${sa.top}px;--sa-bottom:${sa.bottom}px;--sa-left:${sa.left}px;--sa-right:${sa.right}px}</style>
+<style>:root{--sa-top:${sa.top}px;--sa-bottom:${sa.bottom}px;--sa-left:${sa.left}px;--sa-right:${sa.right}px}</style>${i18nHead}
 <script>(function(){
 function s(k,m){try{window.parent.postMessage({type:"mui:err",kind:k,msg:String(m).slice(0,240)},"*")}catch(e){}}
 window.addEventListener("error",function(e){var t=e.target;
@@ -313,14 +346,29 @@ if(t&&t!==window&&t.tagName){var u=String(t.src||t.href||"");if(!u||u===location
 s("오류",(e.message||"")+" @"+(e.lineno||0))},true);
 window.addEventListener("unhandledrejection",function(e){var r=e.reason;s("미처리",(r&&r.message)||r)});
 window.__blReport=s;})();<\/script>
-<style>${css}</style>
-<style>${muiCss}</style></head>
+<style>${shopRecolor(css)}</style>
+<style>${shopRecolor(muiCss)}</style>${shopFrameStyle()}</head>
 <body>
-${fillTemplate(markup, cfg)}
+${fillTemplate(shopRecolor(markup), cfg)}
+<script>${iconJs}<\/script>
+<script>${dialogJs}<\/script>
 <script>window.CFG = ${JSON.stringify(cfg)};<\/script>
 <script>${helperJs}<\/script>
 <script>${js}<\/script>
 <script>${muiJs}<\/script>
+<script>(function(){
+/* 작업 이어하기 — 조절값이 바뀌면 앱 본체에 알리고, 되살릴 값이 실려 왔으면 적용한다 */
+var last="",K="${kind}",R=window.CFG&&window.CFG.restore;
+function snap(){try{if(typeof window.__blGetState!=="function")return;var st=window.__blGetState();var j=JSON.stringify(st);if(j===last)return;last=j;
+window.parent.postMessage({type:"mui:state",gen:window.CFG.mount_gen,kind:K,state:JSON.parse(j)},"*")}catch(e){}}
+function begin(){setInterval(snap,1500);
+document.addEventListener("visibilitychange",function(){if(document.visibilityState!=="visible")snap()});
+window.addEventListener("pagehide",snap)}
+function put(){try{window.__blSetState(R)}catch(e){if(window.__blReport)window.__blReport("이어하기",e&&e.message)}}
+if(R&&typeof window.__blSetState==="function"){
+/* 그림이 다 실린 뒤 자리를 다시 잡는 초기화가 있어, 조금 사이를 두고 두 번 적용한다 */
+setTimeout(put,500);setTimeout(function(){put();begin()},1600)}else begin();
+})();<\/script>
 </body></html>`;
 
     if (my !== renderToken) return;
@@ -361,11 +409,70 @@ ${fillTemplate(markup, cfg)}
 const saveQueue = [];
 let saveRunning = false;
 
+/**
+ * 저장 파일 이름을 하나로: PMUS_고객명_날짜_부위(_비교).jpg (2026-10-21)
+ * 웹앱은 갤러리에 폴더를 만들 수 없어서, 이름 앞머리 'PMUS' 로 검색해 한 번에 모아 보게 한다.
+ * 고객관리에 남기는 사진은 이 파일과 상관없이 앱 안 장부에 따로 복사돼 있다 (갤러리에서 지워도 남는다).
+ */
+function pmusFileName(orig) {
+    const o = String(orig || "");
+    const ext = /\.png$/i.test(o) ? ".png" : ".jpg";
+    const d = new Date(), z = (n) => String(n).padStart(2, "0");
+    const when = d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + "_" + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds());
+    const PART = { brow: "눈썹", lip: "입술", eyeline: "아이라인", hairline: "헤어라인" };
+    const part = PART[state.mountedKind || state.mode] || "";
+    let who = "";
+    try { const c = typeof Crm !== "undefined" && Crm.getCurrent && Crm.getCurrent(); if (c && c.name) who = c.name; } catch (e) { /* 고객관리 없음 */ }
+    who = who.replace(/[\\/:*?"<>|\s]+/g, "").slice(0, 20);
+    const extra = /비교|compare|split|2분할/i.test(o) ? "_비교" : /전체|all/i.test(o) ? "_묶음" : "";
+    return ["PMUS", who, when, part].filter(Boolean).join("_") + extra + ext;
+}
+
+let stampChain = Promise.resolve();
+let stampPending = 0;
 function saveToGallery(dataUrl, filename) {
+    filename = pmusFileName(filename);
     // '전체 저장' 은 여러 장이 한꺼번에 몰려온다. 동시에 쓰면 사진첩에
     // 뒤엉키므로 줄을 세워 한 장씩 처리하고, 끝나면 몇 장인지 알린다.
-    saveQueue.push({ dataUrl, filename });
-    if (!saveRunning) runSaveQueue();
+    // 매장 로고를 찍는 동안(그림을 다시 굽는다)에도 들어온 차례가 바뀌지 않게 한 줄로 잇고,
+    // 몰려온 것을 다 찍은 뒤에 한꺼번에 넘긴다 — 아이폰은 여러 장을 '저장' 창 하나로 넘겨야 한다.
+    stampPending++;
+    stampChain = stampChain
+        .then(() => shopStamp(dataUrl))
+        .then((stamped) => {
+            saveQueue.push({ dataUrl: stamped, filename });
+            if (--stampPending === 0 && !saveRunning) runSaveQueue();
+        });
+}
+
+/**
+ * 저장하는 사진에 매장 로고를 찍는다 (2026-11-18 원장님 요청).
+ * 로고가 없거나 '넣지 않기' 면 그대로 돌려준다. 실패해도 저장은 되어야 하므로 원래 사진을 돌려준다.
+ * 크기는 사진 짧은 변의 15%, 아래쪽 자리는 안내 띠 · 상호 글자를 피해 조금 올려 찍는다.
+ */
+function shopStamp(dataUrl) {
+    if (typeof shopSet === "undefined" || !shopSet.logo || shopSet.stamp === "off") return Promise.resolve(dataUrl);
+    return Promise.all([loadImage(dataUrl), loadImage(shopSet.logo)]).then(([im, lg]) => {
+        const w = im.naturalWidth, h = im.naturalHeight;
+        if (!w || !h || !lg.naturalWidth) return dataUrl;
+        const c = document.createElement("canvas");
+        c.width = w; c.height = h;
+        const x = c.getContext("2d");
+        x.drawImage(im, 0, 0);
+        const box = Math.min(w, h) * 0.15, m = Math.min(w, h) * 0.03;
+        const k = Math.min(box / lg.naturalWidth, box / lg.naturalHeight);
+        const lw = lg.naturalWidth * k, lh = lg.naturalHeight * k;
+        const right = shopSet.stamp === "tr" || shopSet.stamp === "br";
+        const bottom = shopSet.stamp === "bl" || shopSet.stamp === "br";
+        const px = right ? w - m - lw : m;
+        const py = bottom ? h - Math.max(m, h * 0.11) - lh : m + Math.min(w, h) * 0.05;
+        x.imageSmoothingQuality = "high";
+        x.globalAlpha = 0.92;
+        x.drawImage(lg, px, py, lw, lh);
+        const out = /^data:image\/png/i.test(dataUrl) ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", 0.92);
+        c.width = 0; c.height = 0;
+        return out;
+    }).catch(() => dataUrl);
 }
 
 async function runSaveQueue() {
@@ -409,6 +516,7 @@ async function runSaveQueue() {
     }
 
     saveRunning = false;
+    if (ok) License.countUsage("saves", ok);   // 활용도 지표 — 결과 저장
     if (!plugins || !plugins.GallerySaver) return;
     if (failed === 0) toast(ok === 1 ? "사진첩에 저장했습니다" : `${ok}장을 사진첩에 저장했습니다`);
     else if (ok === 0) toast("저장에 실패했습니다");
@@ -467,11 +575,20 @@ window.addEventListener("message", (e) => {
         if (d.gen !== mountGen) return;
 
         if (readyWatchdog) { clearTimeout(readyWatchdog); readyWatchdog = null; }
+        License.countUsage("sims");       // 활용도 지표 — 시뮬레이션
         frameHeightLocked = true;
         document.body.classList.add("sim-fullscreen");
         $("sim-frame").style.height = "";   // CSS(100dvh !important)가 맡는다
         $("step-canvas").hidden = false;
         $("step-canvas").scrollIntoView({ block: "start" });
+        return;
+    }
+
+    if (d.type === "mui:state") {
+        // 편집 화면의 조절값 — 작업 이어하기용으로 들고 있다가 sessionTick 이 적는다
+        if (d.gen !== mountGen || !fromSimFrame(e)) return;
+        SESS.sim = { kind: d.kind, gen: d.gen, state: d.state };
+        if (document.visibilityState !== "visible") sessionTick();
         return;
     }
 
@@ -548,6 +665,111 @@ function openSettings(open) {
 
 // ── 라이선스 ────────────────────────────────────────────────────────────
 
+/**
+ * 체험 신청 양식 (2026-10-18).
+ * 받는 것: 상호 · 성함 · 연락처 (+ 소개해 준 판매처, 선택).
+ * 동의: 수집 · 이용은 필수(체험 제공 · 중복 확인 · 구매 때 바로 발급에 꼭 필요),
+ *       판매처 제공 · 구매 안내 연락은 선택 — 개인정보 보호법상 꼭 필요하지 않은 동의는
+ *       거부해도 서비스를 막으면 안 된다.
+ * 다 채우면 신청 정보를 기기에 잠깐 담아 두고 카카오 로그인으로 보낸다.
+ * 돌아오면 syncTrial() 이 서버(start_trial)로 함께 보내고 지운다.
+ */
+const TRIAL_SOURCES = ["유튜브", "인스타그램 광고", "인스타그램 게시물 · 릴스", "스레드", "네이버 블로그", "네이버 · 구글 검색",
+    "카카오톡", "엠버서더 · 지인 소개", "교육 · 세미나", "기타"];
+function renderTrialForm() {
+    const prev = License.trialProfile() || {};
+    const ref = License.rememberRef() || prev.ref || "";
+    const esc = (v) => escapeHtml(String(v || ""));
+    $("lic-message").innerHTML =
+        "카카오 계정으로 시작하시면 <strong>7일 동안 모든 기능</strong>을 무료로 쓰실 수 있습니다.<br>" +
+        "체험은 <strong>한 분당 한 번</strong>이며, 기기 · 브라우저를 바꿔도 남은 기간이 이어집니다." +
+        '<div class="trial-form">' +
+        '<label><span>상호 <b>*</b></span><input id="tf-shop" maxlength="60" placeholder="예) ○○브로우 강남점" value="' + esc(prev.shop) + '"></label>' +
+        '<label><span>원장님 성함 <b>*</b></span><input id="tf-name" maxlength="30" placeholder="예) 김○○" value="' + esc(prev.name) + '"></label>' +
+        '<label><span>연락처 <b>*</b></span><input id="tf-phone" type="tel" inputmode="tel" maxlength="16" placeholder="010-1234-5678" value="' + esc(prev.phone) + '"></label>' +
+        // 담당 엠버서더 (2026-11-21) — 목록에서 고르고, 없으면 '엠버서더 없음'. 목록을 못 받으면 예전처럼 직접 입력
+        '<label id="tf-amb-box" hidden><span>담당 엠버서더 <b>*</b></span><select id="tf-amb"></select></label>' +
+        '<label id="tf-ref-box"><span>소개해 주신 곳 <i>(선택)</i></span><input id="tf-ref" maxlength="40" placeholder="판매처 · 엠버서더 원장님 이름" value="' + esc(ref) + '"></label>' +
+        // 알게 된 경로 (2026-11-20) — 광고 · 채널별 유입을 재려고. 여러 개 고를 수 있다
+        '<div class="tf-src"><span>PMUS 를 어디서 보고 오셨나요? <b>*</b> <i>(여러 개 골라도 돼요)</i></span><div class="tf-src-list" id="tf-src">' +
+        TRIAL_SOURCES.map((v) => '<label class="tf-chip"><input type="checkbox" value="' + esc(v) + '"' +
+            (String(prev.source || "").split(", ").includes(v) ? " checked" : "") + "><span>" + esc(v) + "</span></label>").join("") +
+        "</div></div>" +
+        '<div class="trial-consents">' +
+        '<label class="tc-all"><input type="checkbox" id="tc-all"> <strong>아래 내용에 모두 동의합니다</strong></label>' +
+        '<label><input type="checkbox" id="tc-privacy"> <span><b class="req">[필수]</b> 개인정보 수집 · 이용 동의</span></label>' +
+        '<details><summary>내용 보기</summary><p>' +
+        "· 수집 항목: 상호, 성함, 연락처, 카카오 계정(이메일), 기기 코드, 알게 된 경로<br>" +
+        "· 목적: 무료 체험 제공 · 중복 체험 확인, 정식 구매 시 라이선스 발급, 문의 응대, 홍보 채널별 효과 확인<br>" +
+        "· 보유 기간: 체험 종료 후 1년 (정식 구매 시 거래 기록 보존 기간까지) · 동의를 철회하면 바로 파기<br>" +
+        "· 동의를 거부할 수 있으나, 거부하시면 무료 체험을 이용하실 수 없습니다.</p></details>" +
+        '<label><input type="checkbox" id="tc-third"> <span><b class="opt">[선택]</b> 개인정보 제3자 제공 동의 (판매처)</span></label>' +
+        '<details><summary>내용 보기</summary><p>' +
+        "· 제공받는 자: PMUS 공식 판매처 (총판 · 엠버서더 등 원장님께 PMUS 를 소개했거나 해당 지역을 맡은 판매처)<br>" +
+        "· 제공 항목: 상호, 성함, 연락처<br>" +
+        "· 목적: 구매 상담, 설치 · 사용 안내<br>" +
+        "· 보유 기간: 목적 달성 후 즉시 파기 (최대 1년)<br>" +
+        "· 동의하지 않으셔도 무료 체험은 그대로 이용하실 수 있습니다.</p></details>" +
+        '<label><input type="checkbox" id="tc-mkt"> <span><b class="opt">[선택]</b> 구매 · 업데이트 안내 연락 받기 (문자 · 카카오톡)</span></label>' +
+        '<a class="tc-policy" href="https://www.pmus.io/privacy" target="_blank" rel="noopener">개인정보처리방침 전문 보기</a>' +
+        "</div>" +
+        '<div class="lic-error" id="tf-err" hidden></div>' +
+        '<button type="button" class="btn kakao-btn" id="tf-go">카카오로 체험 시작하기</button>' +
+        "<small>이미 구매하셨다면 아래에 등록 키를 넣어 주세요.</small>" +
+        "</div>";
+
+    // 엠버서더 목록 — 판매처가 나눠 준 주소(?ref=번호 또는 이름)로 들어왔으면 그 엠버서더를 미리 골라 둔다
+    License.ambassadors().then((list) => {
+        if (!list || !$("tf-amb")) return;
+        const low = (v) => String(v || "").trim().toLowerCase();
+        const r = low(ref);
+        const hit = r === "none" ? { id: "none" } : (list.find((a) => low(a.id) === r || low(a.label) === r)
+            || (r.length > 1 ? list.find((a) => low(a.label).includes(r)) : null));
+        $("tf-amb").innerHTML = '<option value="">엠버서더를 골라 주세요</option>' +
+            list.map((a) => '<option value="' + esc(a.id) + '">' + esc(a.label) + "</option>").join("") +
+            '<option value="none">엠버서더 없음 (직접 찾아왔어요)</option>';
+        if (hit) $("tf-amb").value = hit.id;
+        $("tf-amb-box").hidden = false;
+        $("tf-ref-box").hidden = true;
+    });
+
+    const ids = ["tc-privacy", "tc-third", "tc-mkt"];
+    $("tc-all").addEventListener("change", (e) => ids.forEach((i) => { $(i).checked = e.target.checked; }));
+    ids.forEach((i) => $(i).addEventListener("change", () => { $("tc-all").checked = ids.every((x) => $(x).checked); }));
+    $("tf-phone").addEventListener("input", (e) => {
+        const d = e.target.value.replace(/\D/g, "").slice(0, 11);
+        e.target.value = d.length < 4 ? d : d.length < 8 ? d.slice(0, 3) + "-" + d.slice(3) : d.slice(0, 3) + "-" + d.slice(3, d.length - 4) + "-" + d.slice(-4);
+    });
+    $("tf-go").addEventListener("click", () => {
+        const shop = $("tf-shop").value.trim(), name = $("tf-name").value.trim();
+        const digits = $("tf-phone").value.replace(/\D/g, "");
+        const err = (m, el) => { $("tf-err").textContent = m; $("tf-err").hidden = false; if (el) el.focus(); };
+        if (!shop) return err("상호를 입력해 주세요", $("tf-shop"));
+        if (!name) return err("원장님 성함을 입력해 주세요", $("tf-name"));
+        if (!/^01\d{8,9}$/.test(digits) && !/^0\d{8,10}$/.test(digits)) return err("연락처를 정확히 입력해 주세요 (예: 010-1234-5678)", $("tf-phone"));
+        const pick = !$("tf-amb-box").hidden;
+        if (pick && !$("tf-amb").value) return err("담당 엠버서더를 골라 주세요 — 없으면 맨 아래 「엠버서더 없음」을 고르시면 됩니다", $("tf-amb"));
+        const source = [...document.querySelectorAll("#tf-src input:checked")].map((c) => c.value).join(", ");
+        if (!source) return err("PMUS 를 어디서 보고 오셨는지 하나 이상 골라 주세요", document.querySelector("#tf-src input"));
+        if (!$("tc-privacy").checked) return err("[필수] 개인정보 수집 · 이용에 동의해 주셔야 체험을 시작할 수 있습니다", $("tc-privacy"));
+        License.saveTrialProfile({
+            shop, name, phone: digits, ref: pick ? $("tf-amb").value : $("tf-ref").value.trim(), source,
+            consent_privacy: true, consent_third: $("tc-third").checked, consent_marketing: $("tc-mkt").checked,
+        });
+        location.href = License.kakaoLoginUrl();
+    });
+}
+
+/** 저장 사진에 찍을 이름 — 정식 등록은 발급받은 상호, 그 밖에는 판 이름 */
+function ownerShopLabel() {
+    const l = state.lic;
+    if (!l || !l.active) return "";
+    if (l.staff) return "PMUS 시연용";
+    if (l.free) return "PMUS 교육용";
+    if (l.trial) return "PMUS 무료 체험";
+    return String((l.payload && l.payload.shop) || "").trim().slice(0, 40);
+}
+
 function hasFeature(f) {
     return !!(state.lic && state.lic.active && License.grants(state.lic.features, f));
 }
@@ -556,6 +778,15 @@ function hasFeature(f) {
 async function checkRevocation() {
     const was = state.lic && state.lic.active;
     if (!(await License.syncRevocations())) return;
+    // 발급 키 불러오기 (2026-11-27) — 새로 발급 · 재발급 · 기간 추가된 키가 있으면 저절로 바꿔 끼운다
+    try {
+        const pr = await License.pullLicense({ auto: true });
+        if (pr.ok && pr.changed) {
+            await refreshLicense();
+            toast((was ? "새 등록 키로 바꿨습니다 — " : "등록 완료 — ") + (pr.payload.shop || ""), 3600);
+            return;
+        }
+    } catch (e) { /* 인터넷이 없으면 다음에 */ }
     const lic = await License.getLicense();
     if (!!lic.active !== !!was || lic.revoked) {
         if (!lic.active) unmountSimulator();
@@ -580,7 +811,24 @@ async function refreshLicense() {
         $("lic-badge").hidden = true;
         // 무료판은 등록이라는 절차가 없다. 기기 코드를 보내 키를 받으라는
         // 안내를 그대로 두면, 무료로 나눠 준 판에서 엉뚱한 길을 알려 주게 된다.
-        document.body.classList.toggle("is-free", !!lic.free);
+        document.body.classList.toggle("is-free", !!lic.free || !!lic.staff);
+        if (lic.staff) {
+            // 직원용 — 등록 키 대신 웹 관리자 로그인
+            document.querySelector(".lic-title").textContent = lic.reason || "직원 로그인이 필요합니다";
+            $("lic-message").innerHTML = lic.staffOffline
+                ? "직원용(판매 · 교육)은 <strong>인터넷에 연결된 곳</strong>에서만 열립니다.<br>와이파이 · 데이터를 켠 뒤 다시 열어 주세요."
+                : (lic.detail || "") + "<br><br><a class=\"btn btn-primary\" style=\"display:inline-block;text-decoration:none\" href=\"/admin?next=app\">직원 로그인</a>";
+            $("lic-back-trial").hidden = true;
+            return;
+        }
+        if (lic.needsTrialLogin) {
+            // 7일 체험 — 신청 정보(상호 · 성함 · 연락처)와 동의를 받고 카카오 로그인으로 시작 (한 분당 한 번, 서버 기록)
+            document.querySelector(".lic-title").textContent = "7일 무료 체험 시작하기";
+            renderTrialForm();
+            $("lic-back-trial").hidden = true;
+            showPrevKey();
+            return;
+        }
         if (lic.free) {
             document.querySelector(".lic-title").textContent = "교육용 무료 체험 종료";
             $("lic-message").innerHTML =
@@ -612,13 +860,15 @@ async function refreshLicense() {
                 "계속 쓰시려면 라이선스를 구매하신 뒤, 아래 <strong>기기 코드</strong>를 보내 주시고 받은 등록 키를 넣어 주세요.";
         }
         $("lic-back-trial").hidden = true;
+        showPrevKey();
         if (lic.reason && lic.reason !== "미등록" && !lic.trialEnded && !lic.revoked && !lic.needsOnline) {
             showLicError(lic.reason, lic.detail);
         }
         return;
     }
     $("lic-back-trial").hidden = true;
-    document.body.classList.toggle("is-free", !!lic.free);
+    $("lic-prev").hidden = true;
+    document.body.classList.toggle("is-free", !!lic.free || !!lic.staff);
     document.body.classList.toggle("is-trial", !!lic.trial);
     if (lic.trialFresh) $("trial-sheet").hidden = false;
     if (lic.trial) {
@@ -633,7 +883,10 @@ async function refreshLicense() {
     // 상단 배지
     const badge = $("lic-badge");
     badge.hidden = false;
-    if (lic.free) {
+    if (lic.staff) {
+        badge.textContent = "직원용";
+        badge.className = "lic-badge is-free";
+    } else if (lic.free) {
         // 무료로 쓰고 있다는 것이 늘 보여야 한다.
         // 남은 시간까지 늘 붙이면 상단 자리를 먹어 '버전' 이 두 줄로 접힌다.
         // 평소에는 '무료' 만, 끝이 가까워지면 그때 시간을 같이 보여 준다.
@@ -657,7 +910,7 @@ async function refreshLicense() {
     }
 
     // 구매하지 않은 부위 탭 잠금
-    document.querySelectorAll(".mode-tab").forEach((tab) => {
+    document.querySelectorAll(".mode-tab:not(.is-soon)").forEach((tab) => {
         const f = tab.dataset.feat;
         const ok = hasFeature(f);
         tab.classList.toggle("is-locked", !ok);
@@ -705,8 +958,62 @@ function openRegisterFromTrial() {
     window.scrollTo({ top: 0 });
 }
 
+/** 등록 키 변경을 실수로 눌렀을 때 — 바로 전 키가 아직 쓸 수 있으면 "이전 등록 키로 계속 쓰기"를 보여 준다 */
+async function showPrevKey() {
+    const box = $("lic-prev");
+    box.hidden = true;
+    // 화면 맨 위(제목 바로 아래)에 둔다 — 체험 신청 양식이 길어 아래에 두면 스크롤해야 보인다
+    const msg = $("lic-message");
+    if (msg && msg.parentNode && box.nextElementSibling !== msg) msg.parentNode.insertBefore(box, msg);
+    let prev = null;
+    try { prev = await License.previousKey(); } catch (e) { prev = null; }
+    if (!prev || $("license-gate").hidden) return;
+    $("lic-prev-info").textContent = (prev.shop ? prev.shop + " · " : "") + "이용 기한 " + License.fmtDate(prev.exp);
+    box.hidden = false;
+}
+
 /** 결제 · 환불 규정 — policy.html 의 #policy 를 가져와 보여 준다 */
 let policyLoaded = false;
+/** 번역본 규정 맨 위 안내 — 효력은 한국어 원문 (2026-11-21 원장님 요청). 그 나라 말로 적어 두고 번역하지 않는다. */
+const POLICY_NOTE = {
+    en: ["This translation is for reference only. If it differs from the Korean original, the Korean original prevails.", "View Korean original", "View translation"],
+    ja: ["この翻訳は参考用です。韓国語の原文と内容が異なる場合は、韓国語の原文が優先されます。", "韓国語の原文を見る", "翻訳を見る"],
+    zh: ["本译文仅供参考。如与韩文原文不一致，以韩文原文为准。", "查看韩文原文", "查看译文"],
+    es: ["Esta traducción es solo de referencia. En caso de discrepancia con el original en coreano, prevalece el texto en coreano.", "Ver original en coreano", "Ver traducción"],
+    fr: ["Cette traduction est fournie à titre indicatif. En cas de divergence avec l'original coréen, le texte coréen fait foi.", "Voir l'original coréen", "Voir la traduction"],
+    pt: ["Esta tradução é apenas para referência. Em caso de divergência com o original em coreano, prevalece o texto em coreano.", "Ver original em coreano", "Ver tradução"],
+    ru: ["Этот перевод носит справочный характер. При расхождении с оригиналом на корейском языке преимущественную силу имеет корейский текст.", "Оригинал на корейском", "Перевод"],
+    ar: ["هذه الترجمة للاستئناس فقط. في حال وجود أي اختلاف عن الأصل الكوري، يُعتمد النص الكوري.", "عرض الأصل الكوري", "عرض الترجمة"],
+};
+function showPolicy(html) {
+    const box = $("policy-body");
+    const I = window.PMUS_I18N;
+    const note = I && POLICY_NOTE[I.lang];
+    if (!note) { box.innerHTML = html; return; }
+    box.innerHTML = "";
+    const bar = document.createElement("div");
+    bar.className = "policy-note";
+    bar.setAttribute("data-no-i18n", "");
+    bar.dir = I.lang === "ar" ? "rtl" : "auto";
+    const p = document.createElement("p");
+    p.textContent = note[0];
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "btn btn-ghost btn-sm";
+    btn.textContent = note[1];
+    bar.appendChild(p); bar.appendChild(btn);
+    const text = document.createElement("div");
+    box.appendChild(bar); box.appendChild(text);
+    let original = false;
+    const paint = () => {
+        // 원문은 번역 장치가 손대지 않게 표시를 달고 통째로 다시 넣는다
+        if (original) { text.setAttribute("data-no-i18n", ""); text.lang = "ko"; } else { text.removeAttribute("data-no-i18n"); text.removeAttribute("lang"); }
+        text.innerHTML = html;
+        btn.textContent = original ? note[2] : note[1];
+    };
+    btn.addEventListener("click", () => { original = !original; paint(); });
+    paint();
+}
+
 async function openPolicy() {
     $("policy-sheet").hidden = false;
     if (policyLoaded) return;
@@ -714,7 +1021,7 @@ async function openPolicy() {
         const html = await fetch("policy.html?v=" + BUILD).then((r) => r.text());
         const doc = new DOMParser().parseFromString(html, "text/html");
         const el = doc.getElementById("policy");
-        if (el) { $("policy-body").innerHTML = el.innerHTML; policyLoaded = true; }
+        if (el) { showPolicy(el.innerHTML); policyLoaded = true; }
     } catch (e) {
         $("policy-body").textContent = "규정을 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.";
     }
@@ -741,10 +1048,22 @@ function watchTrial() {
 }
 
 function bindLicenseUI() {
+    // 활용도 지표 (2026-11-27) — 앱 연 횟수 · 편집 화면을 본 시간(분)을 세고, 30분마다 · 낮 12시 · 저녁 8시에 보낸다
+    License.countUsage("opens");
+    setInterval(() => {
+        if (document.visibilityState === "visible" && state.mountedKind) License.countUsage("mins");
+        const kst = new Date(Date.now() + 9 * 3600000);
+        const h = kst.getUTCHours(), m = kst.getUTCMinutes();
+        if ((h === 11 || h === 19) && (m === 50 || m === 57)) License.sendUsage(true);   // 서버가 모으기(12시 · 20시) 조금 전에
+        else License.sendUsage(false);
+    }, 60000);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") License.sendUsage(false); });
     // 사용 중지 확인 — 처음, 앱으로 돌아올 때, 인터넷이 다시 연결될 때, 30분마다
     setTimeout(checkRevocation, 1500);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkRevocation(); });
     window.addEventListener("online", checkRevocation);
+    // 직원용: 다른 창(웹 관리자)에서 로그아웃하면 바로 잠근다
+    window.addEventListener("storage", (e) => { if (e.key && e.key.indexOf("-auth-token") > 0) checkRevocation(); });
     setInterval(checkRevocation, 30 * 60 * 1000);
     document.querySelectorAll("[data-open-policy]").forEach((b) => b.addEventListener("click", openPolicy));
     $("policy-close").addEventListener("click", () => { $("policy-sheet").hidden = true; });
@@ -765,12 +1084,65 @@ function bindLicenseUI() {
         }
     });
 
+    $("lic-restore-prev").addEventListener("click", async () => {
+        const res = await License.restorePrevious();
+        if (!res.ok) {
+            $("lic-prev").hidden = true;
+            return showLicError(res.reason, res.detail);
+        }
+        $("lic-error").hidden = true;
+        $("lic-prev").hidden = true;
+        $("lic-token").value = "";
+        await refreshLicense();
+        toast(`이전 등록 키로 돌아왔습니다 — ${res.payload.shop}`);
+    });
+
+    // 발급 키 불러오기 — 등록 화면과 라이선스 정보 창 두 곳
+    const pullNow = async (btn, fromSheet) => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        const label = btn.textContent;
+        btn.textContent = "불러오는 중…";
+        let res;
+        try { res = await License.pullLicense(); } finally { btn.disabled = false; btn.textContent = label; }
+        if (res.ok && res.changed) {
+            $("lic-error").hidden = true;
+            if (fromSheet) $("lic-sheet").hidden = true;
+            await refreshLicense();
+            toast((fromSheet ? "새 등록 키로 바꿨습니다 — " : "등록 완료 — ") + (res.payload.shop || ""), 3600);
+            return;
+        }
+        if (res.ok) { toast("이미 최신 등록 키를 쓰고 있습니다"); return; }
+        if (fromSheet) { toast(res.reason || "불러오지 못했습니다", 3600); return; }
+        showLicError(res.reason || "불러오지 못했습니다", res.detail);
+        if (res.needsKakao && res.token) {
+            const b = document.createElement("button");
+            b.type = "button"; b.className = "btn kakao-btn"; b.style.marginTop = "10px";
+            b.textContent = "카카오로 로그인하고 등록하기";
+            b.addEventListener("click", () => { License.savePendingToken(res.token); location.href = License.kakaoLoginUrl(); });
+            $("lic-error").appendChild(b);
+        }
+    };
+    $("lic-pull").addEventListener("click", () => pullNow($("lic-pull"), false));
+    $("lic-pull2").addEventListener("click", () => pullNow($("lic-pull2"), true));
+
     $("lic-activate").addEventListener("click", async () => {
         const token = $("lic-token").value;
         if (!token.trim()) return showLicError("등록 키를 입력해 주세요");
 
         const res = await License.activate(token);
-        if (!res.ok) return showLicError(res.reason, res.detail);
+        if (!res.ok) {
+            showLicError(res.reason, res.detail);
+            if (res.needsKakao) {
+                // 묶음 할인 키 — 구매자 카카오로 로그인하고 돌아오면 이 키로 바로 등록을 이어 간다
+                const b = document.createElement("button");
+                b.type = "button"; b.className = "btn kakao-btn"; b.style.marginTop = "10px";
+                b.textContent = "카카오로 로그인하고 등록하기";
+                b.addEventListener("click", () => { License.savePendingToken(token); location.href = License.kakaoLoginUrl(); });
+                $("lic-error").appendChild(b);
+            }
+            return;
+        }
 
         $("lic-error").hidden = true;
         $("lic-token").value = "";
@@ -779,6 +1151,10 @@ function bindLicenseUI() {
     });
 
     $("lic-badge").addEventListener("click", () => {
+        if (state.lic && state.lic.staff) {
+            toast("직원용(판매 · 교육) — " + (state.lic.payload.staff || "") + " 로 로그인", 3600);
+            return;
+        }
         if (state.lic && state.lic.trial) {
             openRegisterFromTrial();
             return;
@@ -872,6 +1248,7 @@ async function designListForQuick() {
 async function swapBrowDesign(key) {
     if (state.mode !== "brow" || !state.photo || !key) return;
     if (key === state.design) return;
+    License.countUsage("designs");        // 활용도 지표 — 디자인 바꿔 보기
 
     const prev = state.design;
     state.design = key;
@@ -1243,6 +1620,8 @@ async function renderBrow(retried) {
             cfg.nat_brows = {
                 left: state.brows.left.pts,
                 right: state.brows.right.pts,
+                // 눈 자리 — 두꺼운 눈썹을 찾아 넓혀 가도 눈꺼풀 · 속눈썹은 건드리지 않게 (brow-erase.js)
+                eyes: state.eyes ? { left: state.eyes.left, right: state.eyes.right } : null,
                 w: state.photo.naturalWidth,
             };
         }
@@ -1379,6 +1758,63 @@ async function handlePhoto(file) {
 }
 
 /**
+ * 얼굴 자세 기준 (2026-11-01 — 찍을 때 좌우 대칭 맞추기가 어렵다는 현장 의견).
+ *   level*   찍은 사진을 자동으로 수평 맞추는 범위 (도). 이보다 작으면 손대지 않고,
+ *            크면 너무 많이 잘려 나가므로 돌리지 않는다.
+ *   roll · yaw  촬영 화면에서 '바르다' 고 보는 한도. 기울기는 찍은 뒤 수평을
+ *            맞추므로 넉넉히, 옆으로 돌린 고개는 펼 수 없으니 엄하게 본다.
+ *   yawWarn  찍은 사진에서 다시 찍기를 권하는 한도.
+ */
+const POSE = {
+    levelMin: 0.8,
+    levelMax: 12,
+    roll: 4,           // 수평선을 초록으로 그리는 한도 (찍는 것은 막지 않는다 — 찍은 뒤 수평을 맞춘다)
+    yaw: 0.12,
+    yawWarn: 0.16,
+    sizeMin: 0.36,     // 얼굴 폭 / 틀 폭 — 이보다 작으면 '가까이'
+    sizeMax: 0.9,      //                    이보다 크면 '뒤로'
+    center: 0.12,      // 얼굴 가운데가 틀 가운데에서 이만큼(틀 폭 비율) 넘게 벗어나면 안내
+    keep: 1.3,         // 바른 자세로 세는 동안은 한도를 이만큼 넓힌다 (경계에서 깜빡이지 않게)
+    holdMs: 900,       // 바른 자세가 이만큼 이어지면 자동 촬영
+};
+
+/**
+ * 두 눈을 이은 선이 수평이 되도록 사진을 돌린다.
+ *
+ * 돌리면 모서리가 비므로 빈 곳이 안 생길 만큼만 살짝 키운다 (3° 에 약 6%).
+ * 사진 크기는 그대로라 저장 · 비교 화면이 달라지지 않고, '시술 전' 도
+ * 이 사진이라 비교가 어긋나지 않는다.
+ * @returns {Promise<{img, dataUrl, deg} | null>} 돌릴 필요가 없으면 null
+ */
+function levelPhoto(img, rollDeg) {
+    const a = Math.abs(rollDeg);
+    if (!(a >= POSE.levelMin && a <= POSE.levelMax)) return Promise.resolve(null);
+    const w = img.naturalWidth, h = img.naturalHeight;
+    const rad = (-rollDeg * Math.PI) / 180;
+    const s = Math.cos(Math.abs(rad)) + Math.max(w / h, h / w) * Math.sin(Math.abs(rad));
+    return new Promise((resolve) => {
+        try {
+            const c = document.createElement("canvas");
+            c.width = w; c.height = h;
+            const ctx = c.getContext("2d");
+            ctx.imageSmoothingQuality = "high";
+            ctx.translate(w / 2, h / 2);
+            ctx.rotate(rad);
+            ctx.scale(s, s);
+            ctx.drawImage(img, -w / 2, -h / 2, w, h);
+            const dataUrl = c.toDataURL("image/jpeg", 0.92);
+            c.width = 0; c.height = 0;
+            const out = new Image();
+            out.onload = () => resolve({ img: out, dataUrl, deg: rollDeg });
+            out.onerror = () => resolve(null);
+            out.src = dataUrl;
+        } catch (e) {
+            resolve(null);                // 메모리가 모자라면 원래 사진 그대로
+        }
+    });
+}
+
+/**
  * 준비된 사진 하나를 화면에 앉히고 얼굴을 찾는다.
  * 앨범에서 고른 것과 앱 안에서 찍은 것이 같은 길을 타도록 따로 뺐다.
  */
@@ -1391,6 +1827,7 @@ async function usePhoto(img, dataUrl) {
         state.brows = null;
         state.bases = [];                 // 남의 사진 작업이 남으면 안 된다
         state.baseChoice = null;
+        License.countUsage("photos");     // 활용도 지표 — 새 상담
 
         $("preview-img").src = dataUrl;
         $("photo-size").textContent = `${img.naturalWidth} × ${img.naturalHeight}`;
@@ -1404,12 +1841,52 @@ async function usePhoto(img, dataUrl) {
         badge.className = "badge";
         showLoading("얼굴을 인식하는 중...");
 
-        const geo = await detectFaceGeometry(img);
+        let geo = await detectFaceGeometry(img);
+
+        // 고개가 기울어 찍혔으면 사진을 돌려 두 눈을 수평으로 맞춘다.
+        // 디자인은 눈 선을 따라 얹히므로, 기운 채로 두면 한쪽 눈썹이 올라가 보인다.
+        let leveled = null;
+        let tiltTooMuch = 0;
+        if (geo && geo.eyes) {
+            // 디자인이 따라가는 것과 같은 선(두 눈 중심)으로 잰다 — 돌린 뒤 디자인 기울기가 0 이 되게
+            const e = geo.eyes;
+            const tiltDeg = (Math.atan2(e.right.y - e.left.y, e.right.x - e.left.x) * 180) / Math.PI;
+            leveled = await levelPhoto(img, tiltDeg);
+            // 너무 기울면 돌릴 때 얼굴이 많이 잘려 손대지 않는다 — 말없이 넘어가지 않고 알려 준다
+            if (!leveled && Math.abs(tiltDeg) > POSE.levelMax) tiltTooMuch = Math.abs(tiltDeg);
+            if (leveled) {
+                const geo2 = await detectFaceGeometry(leveled.img);
+                if (geo2) {
+                    geo = geo2;
+                    img = leveled.img;
+                    dataUrl = leveled.dataUrl;
+                    state.photo = img;
+                    state.photoDataUrl = dataUrl;
+                    $("preview-img").src = dataUrl;
+                } else {
+                    leveled = null;      // 돌린 사진에서 못 찾으면 원래 사진 그대로
+                }
+            }
+        }
+
         state.eyes = geo ? geo.eyes : null;
         state.brows = geo ? geo.brows : null;
         if (state.eyes) {
-            badge.textContent = "얼굴 인식 완료";
+            badge.textContent = leveled
+                ? `얼굴 인식 완료 · 수평 ${Math.abs(leveled.deg).toFixed(1)}° 맞춤`
+                : "얼굴 인식 완료";
             badge.className = "badge badge-ok";
+            if (tiltTooMuch) {
+                badge.textContent += ` · 고개가 ${tiltTooMuch.toFixed(0)}° 기울어짐`;
+                badge.className = "badge badge-warn";
+                toast("고개가 많이 기울어 수평을 자동으로 맞추지 못했습니다. 조금 더 바르게 다시 찍어 주세요.", 4200);
+            }
+            // 고개를 옆으로 돌린 사진은 돌려서 펼 수 없다 — 다시 찍기를 권한다.
+            if (geo.pose && Math.abs(geo.pose.yaw) > POSE.yawWarn) {
+                badge.textContent += " · 고개가 옆으로 돌아감";
+                badge.className = "badge badge-warn";
+                toast("고개가 옆으로 돌아간 사진이라 좌우가 달라 보일 수 있습니다. 정면으로 다시 찍으면 더 정확합니다.", 4200);
+            }
         } else {
             // 얼굴이 안 보이는 것과, 이 기기에서 인식 엔진이 아예 못 도는 것은
             // 다른 문제다. 문의가 왔을 때 구분할 수 있게 다르게 적는다.
@@ -1504,7 +1981,7 @@ async function buildDesignGrid() {
             del.title = "삭제";
             del.addEventListener("click", async (e) => {
                 e.stopPropagation();      // 카드 선택으로 번지지 않게
-                if (!confirm(`'${d.label}' 디자인을 삭제할까요?`)) return;
+                if (!(await window.pmusConfirm(`'${d.label}' 디자인을 삭제할까요?`))) return;
                 await Custom.remove(d.id);
                 if (state.design === d.key) state.design = DEFAULT_DESIGN;
                 await buildDesignGrid();
@@ -1518,6 +1995,7 @@ async function buildDesignGrid() {
             btn.classList.add("is-active");
             state.design = d.key;
             if (!state.photo) return;
+            License.countUsage("designs");    // 활용도 지표
             // 앞 작업이 있으면 밑그림을 고르고 '편집하기' 를 눌러야 넘어간다
             if (needsBasePick()) {
                 $("carry-picker").scrollIntoView({ behavior: "smooth", block: "center" });
@@ -1531,11 +2009,12 @@ async function buildDesignGrid() {
 
     // '내 디자인' 탭 끝에만 '내 디자인 등록' 카드
     if (designTab !== "mine") return;
-    const add = document.createElement("button");
+    // 이름표(label)로 — 앨범 단추와 같은 이유 (갤러리가 바로 열리게)
+    const add = document.createElement("label");
     add.className = "design-card design-add";
-    add.type = "button";
+    add.htmlFor = "design-file";
+    add.setAttribute("role", "button");
     add.innerHTML = `<i>＋</i><span>내 디자인 등록</span>`;
-    add.addEventListener("click", () => $("design-file").click());
     grid.appendChild(add);
 }
 
@@ -1551,7 +2030,8 @@ async function refreshPendingPreview() {
         pending.prepared = await Custom.prepare(pending.file, { flip: pending.flip });
         $("design-dlg-preview").src = pending.prepared.dataUrl;
         $("design-dlg-size").textContent = pending.prepared.fromPhoto
-            ? `사진에서 종이 배경을 지웠습니다 · ${pending.prepared.width} × ${pending.prepared.height}px`
+            ? (pending.prepared.fromSkin ? "사진에서 피부를 지우고 눈썹만 남겼습니다" : "사진에서 종이 배경을 지웠습니다")
+              + ` · ${pending.prepared.width} × ${pending.prepared.height}px`
             : `${pending.prepared.width} × ${pending.prepared.height}px (여백 잘라냄)`;
         $("design-dlg-save").disabled = false;
     } catch (e) {
@@ -1661,7 +2141,16 @@ const FRAME_GUIDE = {
     gridLines: 5,
 };
 
-const cam = { stream: null, facing: "environment" };
+const cam = { stream: null, facing: "environment", dz: 1 };
+
+/**
+ * 촬영 거리 (2026-11-19 현장 의견).
+ * 폰 카메라는 광각이라, 얼굴을 타원에 꽉 채우려면 30cm 안팎까지 다가가야 했다. 그렇게 가까우면 코 · 이마가
+ * 볼록 렌즈처럼 부풀어 얼굴이 둥글게 찍히고, 찍는 사람 · 찍히는 사람 모두 부담스럽다.
+ * 50cm 쯤 떨어져 찍어도 얼굴이 타원에 맞도록 화면을 이만큼 당겨 보여 준다 (원근 왜곡은 거리로 줄고, 크기는 확대로 맞춘다).
+ * 카메라가 '줌' 을 지원하면 카메라 줌으로, 아니면 영상의 가운데를 잘라 쓴다.
+ */
+const CAM_ZOOM = 1.6;
 
 function applyGuideGeometry() {
     const g = FRAME_GUIDE;
@@ -1719,15 +2208,30 @@ async function startStream() {
         cam.stream = await navigator.mediaDevices.getUserMedia({
             video: {
                 facingMode: cam.facing,
-                width:  { ideal: 1920 },
-                height: { ideal: 1920 },
+                // 가운데를 잘라 당겨 쓰므로 받을 수 있는 만큼 크게 받는다
+                width:  { ideal: 3840 },
+                height: { ideal: 3840 },
             },
             audio: false,
         });
         video.srcObject = cam.stream;
+        // 50cm 거리에 맞춰 당긴다 — 카메라 줌이 되면 그걸로, 안 되면 잘라서
+        cam.dz = CAM_ZOOM;
+        try {
+            const track = cam.stream.getVideoTracks()[0];
+            const caps = track && track.getCapabilities ? track.getCapabilities() : null;
+            if (caps && caps.zoom && caps.zoom.max >= 1.2) {
+                const z = Math.min(caps.zoom.max, CAM_ZOOM);
+                await track.applyConstraints({ advanced: [{ zoom: z }] });
+                cam.dz = Math.max(1, CAM_ZOOM / z);
+            }
+        } catch (e) { cam.dz = CAM_ZOOM; }
+        $("cam-frame").style.setProperty("--cam-zoom", String(cam.dz));
         $("cam-frame").classList.toggle("is-mirrored", cam.facing === "user");
         $("cam-shoot").disabled = false;
         await video.play().catch(() => {});
+        // 촬영 중 자세 안내 · 자동 촬영은 뺐다 (2026-11-14 원장님 — 손으로 찍고, 찍은 사진의 수평만 자동으로).
+        // 손으로 셔터를 누르면 usePhoto 가 두 눈을 수평으로 돌려 맞춘다. startLive() 는 부르지 않는다.
     } catch (err) {
         $("cam-shoot").disabled = true;
         $("cam-error").hidden = false;
@@ -1753,8 +2257,164 @@ function stopStream() {
 }
 
 function closeCamera() {
+    stopLive();
     stopStream();
     $("cam").hidden = true;
+}
+
+/** 영상에서 촬영 틀에 보이는 부분 (object-fit: cover 와 같은 계산) */
+function camCrop(video) {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const want = FRAME_GUIDE.aspect;
+    let sw = vw, sh = vh;
+    if (vw / vh > want) sw = Math.round(vh * want);   // 좌우가 남으면 잘라낸다
+    else sh = Math.round(vw / want);                  // 위아래가 남으면 잘라낸다
+    // 촬영 거리 맞춤 — 화면에 당겨 보여 준 만큼 가운데만 쓴다 (CAM_ZOOM 참고)
+    const dz = cam.dz > 1 ? cam.dz : 1;
+    sw = Math.round(sw / dz); sh = Math.round(sh / dz);
+    return { sx: Math.round((vw - sw) / 2), sy: Math.round((vh - sh) / 2), sw, sh };
+}
+
+// ── 촬영 중 자세 확인 · 자동 촬영 ────────────────────────────────────────
+//
+// 찍고 나서야 삐뚤어진 걸 알면 몇 번을 다시 찍게 된다 (2026-11-01 현장 의견:
+// "3번 찍었는데도 대칭을 못 맞췄어요"). 그래서 찍기 전에 영상에서 얼굴을
+// 계속 보고, 바르게 선 순간 저절로 찍는다. 인식은 작은 그림으로 한 번에
+// 하나씩만 돌려 저사양 기기에서도 화면이 버벅이지 않게 한다.
+
+const live = { on: false, timer: 0, okSince: 0, canvas: null, failed: 0, miss: 0 };
+// 기기 진단에 보여 줄 촬영 안내 기록 (안 찍힌다는 문의가 오면 어디서 막혔는지 본다)
+const camStats = { tries: 0, found: 0, last: "", p: null };
+const CAM_AUTO_KEY = "pmus.camAuto";
+
+function camAutoOn() {
+    try { return localStorage.getItem(CAM_AUTO_KEY) !== "0"; } catch (e) { return true; }
+}
+
+function syncCamAutoButton() {
+    const on = camAutoOn();
+    const b = $("cam-auto");
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    b.textContent = on ? "자동 촬영 켜짐" : "자동 촬영 꺼짐";
+}
+
+function setCamStatus(text, kind) {
+    const el = $("cam-status");
+    el.hidden = !text;
+    el.textContent = text || "";
+    el.className = "cam-status" + (kind ? " is-" + kind : "");
+    $("cam-shoot").classList.toggle("is-ready", kind === "ok");
+}
+
+function startLive() {
+    stopLive();
+    live.on = true;
+    live.okSince = 0;
+    live.failed = 0;
+    live.miss = 0;
+    camStats.tries = 0; camStats.found = 0; camStats.last = ""; camStats.p = null;
+    setCamStatus("얼굴을 찾는 중...", "");
+    live.timer = setTimeout(liveTick, 300);
+}
+
+function stopLive() {
+    live.on = false;
+    clearTimeout(live.timer);
+    live.okSince = 0;
+    setCamStatus("", "");
+    $("g-level").classList.remove("is-on", "is-ok");
+    if (live.canvas) { live.canvas.width = 0; live.canvas.height = 0; live.canvas = null; }
+}
+
+async function liveTick() {
+    if (!live.on) return;
+    const video = $("cam-video");
+    if (video && video.videoWidth && video.videoHeight && !video.paused) {
+        const { sx, sy, sw, sh } = camCrop(video);
+        const W = 288, H = Math.round(W / FRAME_GUIDE.aspect);
+        if (!live.canvas) live.canvas = document.createElement("canvas");
+        const c = live.canvas;
+        if (c.width !== W) { c.width = W; c.height = H; }
+        c.getContext("2d").drawImage(video, sx, sy, sw, sh, 0, 0, W, H);
+        const pose = await detectPose(c);
+        if (!live.on) return;
+        if (!pose && !engineStatus().ready) {
+            // 이 기기에서 인식 엔진이 안 돌면 안내 없이 예전처럼 손으로 찍는다
+            if (++live.failed >= 3) { stopLive(); return; }
+        }
+        judgePose(pose);
+    }
+    live.timer = setTimeout(liveTick, 110);
+}
+
+/** 화면에 보이는 그대로의 자세로 바꾼다 (앞 카메라는 좌우가 뒤집혀 보인다) */
+function screenPose(p) {
+    if (!$("cam-frame").classList.contains("is-mirrored")) return p;
+    const flip = (e) => ({ x: 1 - e.x, y: e.y });
+    return { ...p, roll: -p.roll, yaw: -p.yaw, cx: 1 - p.cx, eyeL: flip(p.eyeR), eyeR: flip(p.eyeL) };
+}
+
+function drawLevelLine(p, ok) {
+    const line = $("g-level");
+    if (!p) { line.classList.remove("is-on", "is-ok"); return; }
+    const W = 100, H = W / FRAME_GUIDE.aspect;
+    // 두 눈꼬리를 이은 선을 양쪽으로 조금 늘려 그린다
+    const ax = p.eyeL.x * W, ay = p.eyeL.y * H, bx = p.eyeR.x * W, by = p.eyeR.y * H;
+    const k = 0.45;
+    line.setAttribute("x1", (ax - (bx - ax) * k).toFixed(2));
+    line.setAttribute("y1", (ay - (by - ay) * k).toFixed(2));
+    line.setAttribute("x2", (bx + (bx - ax) * k).toFixed(2));
+    line.setAttribute("y2", (by + (by - ay) * k).toFixed(2));
+    line.classList.add("is-on");
+    line.classList.toggle("is-ok", ok);
+}
+
+function judgePose(raw) {
+    const auto = camAutoOn();
+    camStats.tries++;
+    if (!raw) {
+        // 한두 장면 놓친 것은 넘어간다 (손떨림 · 초점). 바로 처음부터 세면 끝내 안 찍힌다.
+        if (live.okSince && ++live.miss <= 2) return;
+        live.okSince = 0;
+        drawLevelLine(null);
+        setCamStatus("얼굴을 점선 안에 맞춰 주세요", "");
+        camStats.last = "얼굴 못 찾음";
+        return;
+    }
+    live.miss = 0;
+    camStats.found++;
+    const p = screenPose(raw);
+    camStats.p = p;
+    // 이미 바른 자세로 세고 있으면 한도를 넓힌다 — 한도 언저리에서 '바름 · 아님' 이 번갈아
+    // 나오며 처음부터 다시 세는 바람에 끝내 안 찍히는 일을 막는다 (2026-11-02 현장)
+    const k = live.okSince ? POSE.keep : 1;
+    let msg = "";
+    if (p.size < POSE.sizeMin / k) msg = "조금 더 가까이 찍어 주세요";
+    else if (p.size > POSE.sizeMax * k) msg = "조금 뒤로 물러나 주세요";
+    else if (Math.abs(p.cx - 0.5) > POSE.center * k) msg = "코를 가운데 세로선에 맞춰 주세요";
+    else if (Math.abs(p.yaw) > POSE.yaw * k) {
+        // 코가 화면 오른쪽으로 쏠렸으면 얼굴을 화면 왼쪽으로 돌려야 정면이 된다
+        msg = p.yaw > 0 ? "◀ 얼굴을 화면 왼쪽으로 조금 돌려 주세요" : "얼굴을 화면 오른쪽으로 조금 돌려 주세요 ▶";
+    }
+    // 기울기는 찍은 뒤 자동으로 수평을 맞추므로, 맞출 수 있는 한도를 넘을 때만 막는다
+    else if (Math.abs(p.roll) > POSE.levelMax) msg = `고개가 ${Math.abs(p.roll).toFixed(0)}° 기울었어요 — 똑바로`;
+    camStats.last = msg || "바름";
+
+    const ok = !msg;
+    drawLevelLine(p, Math.abs(p.roll) <= POSE.roll);
+    if (!ok) {
+        live.okSince = 0;
+        setCamStatus(msg, "warn");
+        return;
+    }
+    const now = performance.now();
+    if (!live.okSince) live.okSince = now;
+    if (!auto) { setCamStatus("좋아요 — 지금 찍으세요", "ok"); return; }
+    setCamStatus("좋아요, 그대로 계세요 — 자동으로 찍습니다", "ok");
+    if (now - live.okSince >= POSE.holdMs) {
+        stopLive();
+        shoot();
+    }
 }
 
 /** 미리보기에서 '틀 안에 보이던 그대로' 잘라 담는다 (object-fit: cover 와 같은 계산) */
@@ -1763,12 +2423,7 @@ function shoot() {
     const vw = video.videoWidth, vh = video.videoHeight;
     if (!vw || !vh) { toast("카메라가 아직 준비되지 않았습니다"); return; }
 
-    const want = FRAME_GUIDE.aspect;
-    let sw = vw, sh = vh;
-    if (vw / vh > want) sw = Math.round(vh * want);   // 좌우가 남으면 잘라낸다
-    else sh = Math.round(vw / want);                  // 위아래가 남으면 잘라낸다
-    const sx = Math.round((vw - sw) / 2);
-    const sy = Math.round((vh - sh) / 2);
+    const { sx, sy, sw, sh } = camCrop(video);
 
     const scale = Math.min(1, MAX_SIZE / Math.max(sw, sh));
     const w = Math.round(sw * scale), h = Math.round(sh * scale);
@@ -1796,6 +2451,12 @@ function shoot() {
 function bindCamera() {
     $("cam-close").addEventListener("click", closeCamera);
     $("cam-shoot").addEventListener("click", shoot);
+    syncCamAutoButton();
+    $("cam-auto").addEventListener("click", () => {
+        try { localStorage.setItem(CAM_AUTO_KEY, camAutoOn() ? "0" : "1"); } catch (e) {}
+        syncCamAutoButton();
+        live.okSince = 0;
+    });
     $("cam-flip").addEventListener("click", async () => {
         cam.facing = cam.facing === "user" ? "environment" : "user";
         await startStream();
@@ -1844,7 +2505,14 @@ async function applyEditMode(mode, fromSim) {
 
 function bindEvents() {
     $("btn-camera").addEventListener("click", openCamera);
-    $("btn-gallery").addEventListener("click", () => $("file-gallery").click());
+    // 앨범: 단추가 입력칸의 이름표(label)라 누르면 브라우저가 바로 연다. 코드로 대신 열면(click())
+    // 삼성 인터넷이 '작업 선택(카메라 · 캠코더 · 파일)' 을 먼저 띄웠다 (2026-10-21 원장님 기기 시험).
+    // 키보드로 고를 때만 대신 열어 준다.
+    // 삼성 인터넷으로 설치한 웹앱은 어떤 방식으로도 '작업 선택' 이 먼저 뜬다 (2026-10-21 원장님 기기 시험) — 한 줄 안내
+    if (/SamsungBrowser/i.test(navigator.userAgent) && matchMedia("(display-mode: standalone)").matches && $("samsung-hint")) {
+        $("samsung-hint").hidden = false;
+    }
+    $("btn-gallery").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file-gallery").click(); } });
     $("file-camera").addEventListener("change", (e) => handlePhoto(e.target.files[0]));
     $("file-gallery").addEventListener("change", (e) => handlePhoto(e.target.files[0]));
 
@@ -1885,6 +2553,11 @@ function bindEvents() {
 
     document.querySelectorAll(".mode-tab").forEach((tab) => {
         tab.addEventListener("click", async () => {
+            // 아이라인 · 헤어라인(SMP) — 시뮬레이터를 만드는 중. 고르지는 않고 안내만 한다.
+            if (tab.dataset.soon) {
+                toast(tab.dataset.soon + " 시뮬레이터는 준비 중입니다 — 완성되면 업데이트로 바로 추가됩니다", 3200);
+                return;
+            }
             if (!hasFeature(tab.dataset.feat)) {
                 toast(`${License.featureLabel(tab.dataset.feat)}는 별도 구매가 필요합니다`);
                 return;
@@ -1984,7 +2657,7 @@ function diagCountPixels(dataUrl) {
                 c.width = 0; c.height = 0;
                 resolve(im.naturalWidth + "×" + im.naturalHeight
                         + " · 남은 화소 " + n + " · " + kb + "KB"
-                        + (n === 0 ? "  ← 비었음!" : ""));
+                        + (n === 0 ? "  ← 비었음" : ""));
             } catch (e) {
                 resolve("되읽기 실패 — " + ((e && e.message) || e));
             }
@@ -2012,6 +2685,12 @@ async function runSelfTest() {
         L.push("얼굴 엔진      : " + (es.ready ? "준비됨" : "안 됨")
                + " · " + (es.delegate || "미정")
                + (es.error ? " · " + es.error : ""));
+        const cs = camStats, cp = cs.p;
+        L.push("촬영 안내      : " + (cs.tries
+            ? "얼굴 찾음 " + cs.found + "/" + cs.tries + " · 마지막 '" + cs.last + "'"
+              + (cp ? " (크기 " + cp.size.toFixed(2) + " · 가운데 " + (cp.cx - 0.5).toFixed(2)
+                    + " · 돌림 " + cp.yaw.toFixed(2) + " · 기울기 " + cp.roll.toFixed(1) + "°)" : "")
+            : "아직 카메라를 열지 않음"));
     } catch (e) { /* 없으면 그만 */ }
     L.push("");
 
@@ -2089,6 +2768,29 @@ function manualSay(text) {
     if (el) el.textContent = text || "";
 }
 
+/**
+ * 메뉴얼 창에도 언어팩 (2026-11-20) — 같은 출처라 다 열린 뒤 안에 사전과 i18n.js 를 넣는다.
+ * 메뉴얼 문서 자체(드라이브 사본 포함)는 손대지 않는다. 문단째 번역은 [data-i18n-blocks] 로 켠다.
+ */
+function injectManualI18n() {
+    const I = window.PMUS_I18N;
+    const frame = $("manual-frame");
+    if (!I || I.lang === "ko" || !frame) return;
+    Promise.resolve(I.ready).then(async () => {
+        const d = I.dict();
+        if (!d) return;
+        if (i18nJsText === null) i18nJsText = await fetchText("js/i18n.js").catch(() => "");
+        const w = frame.contentWindow, doc = frame.contentDocument;
+        if (!i18nJsText || !w || !doc || !doc.documentElement || w.PMUS_I18N) return;
+        doc.documentElement.setAttribute("data-i18n-blocks", "");
+        w.__I18N_LANG = I.lang;
+        w.__I18N_DICT = d;
+        const sc = doc.createElement("script");
+        sc.textContent = i18nJsText;
+        (doc.head || doc.documentElement).appendChild(sc);
+    }).catch(() => { /* 번역을 못 넣으면 한국어로 */ });
+}
+
 /** 앱에 같이 실린 메뉴얼 */
 function showBundledManual(why) {
     const frame = $("manual-frame");
@@ -2100,6 +2802,7 @@ function showBundledManual(why) {
 async function openManual() {
     $("manual-view").hidden = false;
     const frame = $("manual-frame");
+    if (!frame.__i18nHook) { frame.__i18nHook = true; frame.addEventListener("load", injectManualI18n); }
     frame.removeAttribute("src");
     frame.removeAttribute("srcdoc");
 
@@ -2257,7 +2960,8 @@ function bindDiag() {
         $("diag-sheet").hidden = false;
         const free = state.lic && state.lic.free;
         const webTag = window.PMUSWeb && window.PMUSWeb.isWeb ? "웹앱 · " : "";
-        $("ver-current").textContent = webTag + (free ? "무료 교육용 · " : "") + "Build " + BUILD;
+        const staff = state.lic && state.lic.staff;
+        $("ver-current").textContent = webTag + (staff ? "직원용 · " : "") + (free ? "무료 교육용 · " : "") + "Build " + BUILD;
         if (free) {
             verSay("교육용 무료판입니다. " + state.lic.hoursLeft + "시간 뒤에 끝납니다.", "new");
         }
@@ -2295,7 +2999,553 @@ function bindDiag() {
     });
 }
 
+
+/* ── 작업 이어하기 (2026-11-16 현장 의견) ───────────────────────────────
+ *
+ * 작업하다 카톡 · 전화 · 카메라 같은 다른 앱에 다녀오면 처음 화면으로 돌아가 있다는 의견이 나왔다.
+ * 폰은 뒤로 간 앱의 메모리를 거둬 가고, 돌아오면 앱을 처음부터 다시 띄운다. 막을 수는 없다.
+ * 그래서 작업 내용을 기기 안(IndexedDB)에 계속 적어 두고, 다시 뜰 때 그 자리로 되돌린다.
+ *
+ *   photo  고른 사진 (수평 맞춘 것)                — 바뀔 때만 다시 쓴다 (수백 KB)
+ *   bases  이어서 쓸 밑그림들 (눈썹 ↔ 입술)         — 바뀔 때만
+ *   meta   부위 · 디자인 · 퀵/메뉴얼 · 잰 얼굴 자리 · 편집 화면의 조절값
+ *
+ * 편집 화면(iframe)은 조절값이 바뀔 때마다 mui:state 로 알려 주고, 여기서 2초마다 · 앱이 뒤로 갈 때 적는다.
+ * 사진을 바꾸거나 [전체 초기화] 를 누르면 지운다. 시간 제한은 없다 — 언제 돌아와도 이어 간다 (2026-11-17 원장님).
+ * 고객 사진은 이 기기 밖으로 나가지 않는다.
+ * ------------------------------------------------------------------- */
+const SESS = { db: null, ready: false, hadData: false, photoRef: null, basesSig: "", metaJson: "", sim: null };
+const SESS_MAX_AGE = 2 * 60 * 60 * 1000;      // 마지막으로 손댄 지 2시간이 넘으면 되살리지 않는다
+const SESS_GUARD_KEY = "pmus.restoring";
+/** 되살릴 편집 화면 조절값 — 다음에 띄우는 편집 화면 한 번에만 실어 보낸다 */
+let pendingRestore = null;
+
+function sessOpen() {
+    return new Promise((resolve, reject) => {
+        const r = indexedDB.open("pmus-session", 1);
+        r.onupgradeneeded = () => { r.result.createObjectStore("kv"); };
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+    });
+}
+/** 저장소를 못 쓰는 기기(개인 모드 등)에서는 조용히 넘어간다 — 이어하기만 안 될 뿐이다 */
+async function sessDo(mode, fn) {
+    try {
+        if (!SESS.db) SESS.db = await sessOpen();
+        return await new Promise((resolve, reject) => {
+            const tx = SESS.db.transaction("kv", mode);
+            const req = fn(tx.objectStore("kv"));
+            tx.oncomplete = () => resolve(req ? req.result : undefined);
+            tx.onerror = tx.onabort = () => reject(tx.error);
+        });
+    } catch (e) {
+        return undefined;
+    }
+}
+const sessGet = (k) => sessDo("readonly", (s) => s.get(k));
+const sessPut = (k, v) => sessDo("readwrite", (s) => s.put(v, k));
+const sessClear = () => sessDo("readwrite", (s) => s.clear());
+
+/** 지금 상태를 적는다. 바뀐 것만 쓴다. */
+function sessionTick() {
+    if (!SESS.ready) return;
+    if (!state.photo || !state.photoDataUrl) {
+        if (SESS.hadData) {                       // 사진을 내렸다 (다시 찍기 · 전체 초기화) → 지운다
+            SESS.hadData = false; SESS.photoRef = null; SESS.basesSig = ""; SESS.metaJson = ""; SESS.sim = null;
+            sessClear();
+        }
+        return;
+    }
+    SESS.hadData = true;
+    if (SESS.photoRef !== state.photoDataUrl) {
+        if (SESS.photoRef) SESS.sim = null;       // 다른 사진이면 앞 사진의 조절값은 버린다
+        SESS.photoRef = state.photoDataUrl;
+        sessPut("photo", state.photoDataUrl);
+    }
+    const sig = state.bases.map((b) => b.id).join(",");
+    if (sig !== SESS.basesSig) {
+        SESS.basesSig = sig;
+        sessPut("bases", state.bases);
+    }
+    const sim = (SESS.sim && SESS.sim.kind === state.mountedKind && SESS.sim.gen === mountGen)
+        ? { kind: SESS.sim.kind, state: SESS.sim.state } : null;
+    const meta = {
+        v: 1, mode: state.mode, design: state.design, editMode: state.editMode,
+        eyes: state.eyes, brows: state.brows, lipInfo: state.lipInfo, baseChoice: state.baseChoice,
+        mounted: state.mountedKind, sim: sim,
+    };
+    let json = "";
+    try { json = JSON.stringify(meta); } catch (e) { return; }
+    if (json !== SESS.metaJson) {
+        SESS.metaJson = json;
+        meta.at = Date.now();
+        sessPut("meta", meta);
+    }
+}
+
+/**
+ * 앱이 다시 떴을 때, 하던 작업이 남아 있으면 그 자리로 되돌린다.
+ * 되살리다 앱이 또 죽으면(메모리 부족 등) 켤 때마다 죽는 꼴이 되므로,
+ * 되살리는 중이라는 표시를 남겨 두고 다음에 그 표시가 있으면 지우고 새로 시작한다.
+ */
+async function restoreSession() {
+    let crashed = false;
+    try { crashed = localStorage.getItem(SESS_GUARD_KEY) === "1"; } catch (e) {}
+    if (crashed) {
+        try { localStorage.removeItem(SESS_GUARD_KEY); } catch (e) {}
+        await sessClear();
+        return false;
+    }
+    const meta = await sessGet("meta");
+    // 시간 제한은 두지 않는다 — 언제 돌아와도 하던 작업을 이어 간다 (2026-11-17 원장님: "항시").
+    // 다음 손님은 사진을 새로 넣거나 [전체 초기화] 를 누르면 앞 작업이 지워진다.
+    if (!meta || meta.v !== 1) {
+        if (meta) await sessClear();
+        return false;
+    }
+    const photo = await sessGet("photo");
+    if (!photo) return false;
+    try { localStorage.setItem(SESS_GUARD_KEY, "1"); } catch (e) {}
+    try {
+        showLoading("하던 작업을 불러오는 중...");
+        const img = await loadImage(photo);
+        const bases = (await sessGet("bases")) || [];
+        state.photo = img;
+        state.photoDataUrl = photo;
+        state.eyes = meta.eyes || null;
+        state.brows = meta.brows || null;
+        state.lipInfo = meta.lipInfo || null;
+        state.bases = Array.isArray(bases) ? bases : [];
+        state.baseChoice = meta.baseChoice || null;
+        state.editMode = meta.editMode === "manual" ? "manual" : "quick";
+        if (meta.mode && hasFeature(meta.mode)) state.mode = meta.mode;
+        if (meta.design) {
+            // 그사이 지운 '내 디자인' 이면 기본 디자인으로
+            try { await designSource(meta.design); state.design = meta.design; } catch (e) { /* 기본 그대로 */ }
+        }
+        // 이미 적혀 있는 것과 같으니 다시 쓰지 않게 표시해 둔다
+        SESS.photoRef = photo;
+        SESS.basesSig = state.bases.map((b) => b.id).join(",");
+        SESS.hadData = true;
+
+        $("preview-img").src = photo;
+        $("photo-size").textContent = `${img.naturalWidth} × ${img.naturalHeight}`;
+        $("drop-zone").hidden = true;
+        $("photo-preview").hidden = false;
+        $("step-mode").hidden = false;
+        const badge = $("detect-status");
+        badge.textContent = state.eyes ? "얼굴 인식 완료" : "얼굴 미검출 — 수동 배치";
+        badge.className = state.eyes ? "badge badge-ok" : "badge badge-warn";
+        document.querySelectorAll(".mode-tab").forEach((t) =>
+            t.classList.toggle("is-active", t.dataset.mode === state.mode));
+        document.querySelectorAll(".design-card").forEach((b) =>
+            b.classList.toggle("is-active", b.dataset.file === state.design));
+        updateStepVisibility();
+
+        if (meta.mounted && meta.mounted === state.mode) {
+            pendingRestore = (meta.sim && meta.sim.kind === meta.mounted && meta.sim.state)
+                ? { kind: meta.sim.kind, state: meta.sim.state } : null;
+            openSettings(false);
+            await rerender();
+        }
+        toast("하던 작업을 이어서 엽니다", 3200);
+        // 편집 화면이 뜨고도 한동안 멀쩡하면 표시를 지운다
+        setTimeout(() => { try { localStorage.removeItem(SESS_GUARD_KEY); } catch (e) {} }, 6000);
+        return true;
+    } catch (err) {
+        console.warn("작업 이어하기 실패", err);
+        try { localStorage.removeItem(SESS_GUARD_KEY); } catch (e) {}
+        await sessClear();
+        return false;
+    } finally {
+        hideLoading();
+    }
+}
+
+function startSessionKeeper() {
+    SESS.ready = true;
+    setInterval(sessionTick, 2000);
+    // 앱이 뒤로 가는 순간 한 번 더 — 그 뒤로는 언제 메모리를 거둬 갈지 모른다
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible") sessionTick(); });
+    window.addEventListener("pagehide", sessionTick);
+}
+
+
+/* ── 프로그램 설정 (2026-11-17 원장님 요청) ─────────────────────────────
+ *
+ * 매장마다 프로그램을 자기 것처럼 쓰게 한다: 위쪽 로고 · 화면 색(배경 + 버튼 두 가지) · 시작 방식 · 작업 이어하기 시간.
+ * 전부 이 기기(localStorage "pmus.shop")에만 둔다.
+ *
+ * 색은 두 가지만 받고 나머지(카드 · 선 · 글자 · 눌린 버튼 …)는 거기서 계산한다 — 열몇 가지를 다 고르게 하면
+ * 글자가 안 보이는 조합이 쉽게 나온다. 배경이 밝으면 글자를 어둡게, 어두우면 밝게 뒤집는다.
+ * 화면에 색을 입히는 길은 둘이다:
+ *   ① 이름 붙은 색(--bg · --accent …)은 그 이름에 새 값을 넣는다
+ *   ② css 에 숫자로 박혀 있는 기본 색은 글자째 새 색으로 바꿔 끼운다 (shopRecolor)
+ * 편집 화면(iframe)은 띄울 때 mountSimulator 가 같은 방법으로 입힌다.
+ * ------------------------------------------------------------------- */
+const SHOP_KEY = "pmus.shop";
+const SHOP_DEFAULT_LOGO = "assets/logo.png";
+/** 기본 화면(로즈골드)의 색 — css 에 박혀 있는 값들. 색을 바꿀 때 이 값들을 찾아 바꾼다. */
+const SHOP_BASE = {
+    bg: "#131014", bgDeep: "#0e0b0f", surface: "#1b171d", surface2: "#241f27", surface3: "#322b35",
+    line: "#2f2832", line2: "#443b47", text: "#f3ece6", text2: "#ddd3cc", muted: "#a89a92", muted2: "#8b7e77",
+    accent: "#c99a72", accent2: "#ebcba9", accentLine: "#6e5440", selBg: "#3a2d26", onAccent: "#241812",
+};
+/** 배색 12가지 — 앞의 넷은 테스트 버전의 스킨 넷(2026-11-17 원장님: 기본으로 깔고 정식판에도),
+ *  나머지는 검은 바탕부터 흰 바탕까지 · 빨주노초파남보 색상을 고루. */
+const SHOP_LEGACY = {
+    bgDeep: "181615 171513 1c1917 191424", surface: "1e1a17", surface2: "241e19 25201b 25201c 2d241c",
+    surface3: "332b24 362b20 3a3026 3a322c 3e3227 3d332a", line2: "483a2c 44372c 5a4737",
+    accent2: "e6c8a6 e9cfa8", accentLine: "8c6239 7a6553", text: "fff9f2", text2: "e4dfd7 e0e0e0 c8c8c8", muted: "a89f91 a89b8c",
+};
+const SHOP_PRESETS = [
+    { name: "미드나잇 로즈골드", bg: "#131014", accent: "#c99a72" },
+    { name: "블랙 샴페인", bg: "#0e0e10", accent: "#c8a96a" },
+    { name: "아이보리 골드", bg: "#f6f2ea", accent: "#b08a3e" },
+    { name: "로즈 누드", bg: "#f8efed", accent: "#c0727f" },
+    { name: "와인 레드", bg: "#190e11", accent: "#d9596b" },
+    { name: "선셋 오렌지", bg: "#1a130e", accent: "#e58a45" },
+    { name: "허니 옐로", bg: "#faf6e4", accent: "#b08c14" },
+    { name: "포레스트 그린", bg: "#0e1613", accent: "#6dba8d" },
+    { name: "오션 블루", bg: "#0e1520", accent: "#62a4e6" },
+    { name: "딥 인디고", bg: "#111129", accent: "#8d95ee" },
+    { name: "라벤더 화이트", bg: "#f4f1fa", accent: "#7a5fc7" },
+    { name: "스노 화이트", bg: "#fbfbfa", accent: "#3a3a40" },
+];
+/** 밝은 바탕에서만 손볼 것 — 어두운 바탕을 전제로 박아 둔 흰 글자 · 흰 테두리 · 흰 견본 그림 */
+const SHOP_LIGHT_CSS = `
+.design-card img, .mui-qdesign img { filter: brightness(0) opacity(.55); }
+.design-card.is-active img, .mui-qdesign.is-active img { filter: brightness(0) opacity(.9); }
+html.mui-on .mui-chips.mui-chips > * { background: var(--surface-2) !important; color: var(--text-2) !important; border: 1px solid var(--line-2) !important; box-shadow: none !important; text-shadow: none !important; }
+html.mui-on .mui-chips.mui-chips > .active, html.mui-on .mui-chips.mui-chips > .is-active { background: var(--accent) !important; color: var(--on-accent) !important; border-color: var(--accent) !important; }
+.diag-btn { color: var(--text-2) !important; background: var(--surface-2) !important; border-color: var(--line-2) !important; }
+.lic-sheet { background: rgba(40, 34, 28, .45) !important; }
+.ctrl-row label, .acc-title, .acc-header { color: var(--text) !important; }
+.ctrl-row label span { color: var(--accent-2) !important; }
+`;
+/** 글꼴 — 모두 무료로 쓸 수 있는 것 (SIL Open Font License). 기본 말고는 구글 폰트에서 받아 온다.
+ *  인터넷이 안 되는 곳에서는 받아 둔 적이 없으면 기본 글꼴로 보인다. */
+const SHOP_FONTS = [
+    { key: "default", name: "기본 (프리텐다드)", family: "" },
+    { key: "noto", name: "노토 산스", family: "'Noto Sans KR'", g: "Noto+Sans+KR:wght@400;500;700;800" },
+    { key: "nanumgothic", name: "나눔고딕", family: "'Nanum Gothic'", g: "Nanum+Gothic:wght@400;700;800" },
+    { key: "gowundodum", name: "고운돋움", family: "'Gowun Dodum'", g: "Gowun+Dodum" },
+    { key: "plex", name: "IBM 플렉스 산스", family: "'IBM Plex Sans KR'", g: "IBM+Plex+Sans+KR:wght@400;500;700" },
+    { key: "nanummyeongjo", name: "나눔명조", family: "'Nanum Myeongjo'", g: "Nanum+Myeongjo:wght@400;700;800" },
+    { key: "gowunbatang", name: "고운바탕", family: "'Gowun Batang'", g: "Gowun+Batang:wght@400;700" },
+    { key: "jua", name: "주아 (둥근)", family: "'Jua'", g: "Jua" },
+];
+const SHOP_SIZES = [["0.92", "작게"], ["1", "보통"], ["1.1", "크게"], ["1.2", "아주 크게"]];
+let shopSet = { logo: null, theme: null, start: "quick", resume: 2, font: "default", size: 1, stamp: "tl" };
+try {
+    const raw = JSON.parse(localStorage.getItem(SHOP_KEY) || "{}");
+    if (raw && typeof raw === "object") {
+        if (typeof raw.logo === "string" && raw.logo.startsWith("data:image/")) shopSet.logo = raw.logo;
+        if (raw.theme && /^#[0-9a-f]{6}$/i.test(raw.theme.bg || "") && /^#[0-9a-f]{6}$/i.test(raw.theme.accent || "")) {
+            shopSet.theme = { bg: raw.theme.bg.toLowerCase(), accent: raw.theme.accent.toLowerCase() };
+        }
+        if (raw.start === "manual") shopSet.start = "manual";
+        if ([0, 2, 12].includes(raw.resume)) shopSet.resume = raw.resume;
+        if (SHOP_FONTS.some((f) => f.key === raw.font)) shopSet.font = raw.font;
+        if (["tl", "tr", "bl", "br", "off"].includes(raw.stamp)) shopSet.stamp = raw.stamp;
+        if (SHOP_SIZES.some((z) => parseFloat(z[0]) === raw.size)) shopSet.size = raw.size;
+    }
+} catch (e) { /* 저장소를 못 쓰는 창 — 기본값으로 */ }
+function shopSave() {
+    try { localStorage.setItem(SHOP_KEY, JSON.stringify(shopSet)); return true; } catch (e) { return false; }
+}
+/** 작업 이어하기를 되살리는 시간 (ms). 0 이면 끔. */
+function shopResumeMs() { return shopSet.resume * 60 * 60 * 1000; }
+
+// ── 색 계산 ──
+function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function rgbHex(c) { return "#" + c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join(""); }
+function mixHex(a, b, t) { const x = hexRgb(a), y = hexRgb(b); return rgbHex(x.map((v, i) => v + (y[i] - v) * t)); }
+function lumOf(h) {
+    const c = hexRgb(h).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+function contrastOf(a, b) { const x = lumOf(a), y = lumOf(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+/** 배경 · 버튼 두 색에서 화면에 쓰는 색 한 벌을 만든다 */
+function shopPalette(bg, accent) {
+    const dark = lumOf(bg) < 0.4;
+    const ink = dark ? "#ffffff" : "#000000";               // 배경에서 멀어지는 쪽
+    const text = dark ? mixHex("#ffffff", accent, 0.08) : mixHex("#17130f", accent, 0.10);
+    // 버튼 색이 배경에 묻히면 글자 · 테두리가 안 보인다 — 구분될 때까지 배경 반대쪽으로 민다
+    let acc = accent;
+    for (let i = 0; i < 12 && contrastOf(acc, bg) < 2.6; i++) acc = mixHex(acc, ink, 0.12);
+    const onAccent = contrastOf(acc, "#1b1410") >= contrastOf(acc, "#ffffff") ? "#1b1410" : "#ffffff";
+    let acc2 = mixHex(acc, ink, dark ? 0.42 : 0.30);        // 글자로 쓰는 밝은(어두운) 버튼 색
+    for (let i = 0; i < 12 && contrastOf(acc2, bg) < 4.5; i++) acc2 = mixHex(acc2, ink, 0.15);
+    return {
+        dark: dark,
+        bg: bg, bgDeep: mixHex(bg, dark ? "#000000" : "#ffffff", dark ? 0.28 : 0.45),
+        surface: mixHex(bg, ink, dark ? 0.045 : 0.035), surface2: mixHex(bg, ink, dark ? 0.085 : 0.07),
+        surface3: mixHex(bg, ink, dark ? 0.15 : 0.12),
+        line: mixHex(bg, ink, dark ? 0.13 : 0.14), line2: mixHex(bg, ink, dark ? 0.22 : 0.24),
+        text: text, text2: mixHex(text, bg, 0.14), muted: mixHex(text, bg, 0.38), muted2: mixHex(text, bg, 0.48),
+        accent: acc, accent2: acc2, accentLine: mixHex(bg, acc, 0.5), selBg: mixHex(bg, acc, 0.24), onAccent: onAccent,
+    };
+}
+function shopNowPalette() { return shopSet.theme ? shopPalette(shopSet.theme.bg, shopSet.theme.accent) : null; }
+/** 이름 붙은 색에 넣을 값들 */
+function shopVars(pal) {
+    const a = hexRgb(pal.accent).join(", "), b = hexRgb(pal.bg).join(", ");
+    return `--bg:${pal.bg};--bg-deep:${pal.bgDeep};--surface:${pal.surface};--surface-2:${pal.surface2};--surface-3:${pal.surface3};`
+        + `--surface-deep:${pal.surface};--line:${pal.line};--line-2:${pal.line2};--text:${pal.text};--text-2:${pal.text2};`
+        + `--muted:${pal.muted};--muted-2:${pal.muted2};--link:${pal.accent2};--accent:${pal.accent};--accent-2:${pal.accent2};`
+        + `--accent-line:${pal.accentLine};--on-accent:${pal.onAccent};--sel:${pal.accent};--sel-bg:${pal.selBg};`
+        + `--accent-rgb:${a};--bg-rgb:${b};`;
+}
+/** 글자 크기 — css 에 px 로 박혀 있어 한 번에 키울 수 없다. 글자째 찾아 배율을 곱한다. */
+function shopResize(text) {
+    const k = shopSet.size;
+    if (!text || k === 1) return text;
+    return text.replace(/font-size:\s*([\d.]+)px/g, (m, n) => "font-size: " + Math.round(parseFloat(n) * k * 10) / 10 + "px");
+}
+/** css · 마크업 글자 속의 기본 색을 새 색으로 바꿔 끼우고 글자 크기를 맞춘다. 바꾼 것이 없으면 그대로 돌려준다. */
+function shopRecolor(text) {
+    text = shopResize(text);
+    const pal = shopNowPalette();
+    if (!pal || !text) return text;
+    const map = {};
+    Object.keys(SHOP_BASE).forEach((k) => { map[SHOP_BASE[k].slice(1)] = pal[k]; });
+    // 눈썹 · 입술 화면에 예전부터 박혀 있던 갈색 계열도 같은 자리의 새 색으로
+    Object.keys(SHOP_LEGACY).forEach((k) => { SHOP_LEGACY[k].split(" ").forEach((h) => { map[h] = pal[k]; }); });
+    const ar = hexRgb(pal.accent), br = hexRgb(pal.bg), dr = hexRgb(pal.bgDeep);
+    return text
+        .replace(/#([0-9a-fA-F]{6})\b/g, (m, h) => map[h.toLowerCase()] || m)
+        .replace(/rgba\(\s*201\s*,\s*154\s*,\s*114\s*,/g, `rgba(${ar[0]}, ${ar[1]}, ${ar[2]},`)
+        .replace(/rgba\(\s*19\s*,\s*16\s*,\s*20\s*,/g, `rgba(${br[0]}, ${br[1]}, ${br[2]},`)
+        .replace(/rgba\(\s*14\s*,\s*11\s*,\s*15\s*,/g, `rgba(${dr[0]}, ${dr[1]}, ${dr[2]},`);
+}
+/** 편집 화면(iframe) 문서의 <head> 에 넣을 것 */
+function shopFrameStyle() {
+    const pal = shopNowPalette();
+    return shopFontHead()
+        + (pal ? `<style>html:root:root{${shopVars(pal)}}${pal.dark ? "" : SHOP_LIGHT_CSS}</style>` : "");
+}
+/** 글꼴 · 글자 크기를 입히는 <link> · <style> (앱 화면과 편집 화면이 같이 쓴다) */
+function shopFontHead() {
+    const f = SHOP_FONTS.find((x) => x.key === shopSet.font) || SHOP_FONTS[0];
+    let out = "";
+    if (f.g) {
+        out += `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${f.g}&display=swap">`
+            + `<style>html body, html button, html input, html select, html textarea { font-family: ${f.family}, "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif !important; }</style>`;
+    }
+    // rem · em 으로 적힌 글자는 바탕 크기를 따라간다
+    if (shopSet.size !== 1) out += `<style>html { font-size: ${Math.round(16 * shopSet.size * 10) / 10}px; }</style>`;
+    return out;
+}
+
+let shopCssText = null;        // css/app.css 원문 (한 번만 받는다)
+async function applyShopTheme() {
+    document.querySelectorAll("[data-shop-font]").forEach((n) => n.remove());
+    let pal = shopNowPalette();
+    let tag = document.getElementById("shop-theme");
+    const meta = document.querySelector('meta[name="theme-color"]');
+    // 글꼴 · 글자 크기
+    const fontHead = shopFontHead();
+    if (fontHead) {
+        const box = document.createElement("template");
+        box.innerHTML = fontHead;
+        Array.from(box.content.children).forEach((n) => { n.setAttribute("data-shop-font", "1"); document.head.appendChild(n); });
+    }
+    if (!pal && shopSet.size === 1) {
+        document.querySelectorAll("#shop-theme").forEach((n) => n.remove());
+        if (meta) meta.setAttribute("content", SHOP_BASE.bg);
+        return;
+    }
+    if (shopCssText === null) {
+        const link = document.querySelector('link[rel="stylesheet"][href*="css/app.css"]');
+        try { shopCssText = await (await fetch(link ? link.getAttribute("href") : "css/app.css")).text(); } catch (e) { shopCssText = ""; }
+    }
+    // 위에서 기다리는 사이 다른 호출이 먼저 만들었을 수 있다 — 다시 찾아 하나만 둔다
+    const tags = document.querySelectorAll("#shop-theme");
+    tags.forEach((n, i) => { if (i > 0) n.remove(); });
+    tag = tags[0] || null;
+    if (!tag) { tag = document.createElement("style"); tag.id = "shop-theme"; document.head.appendChild(tag); }
+    // 기다리는 사이 설정이 또 바뀌었을 수 있으니 지금 값으로 다시 본다
+    const palNow = shopNowPalette();
+    pal = palNow;
+    if (!palNow && shopSet.size === 1) { tag.remove(); if (meta) meta.setAttribute("content", SHOP_BASE.bg); return; }
+    // 박혀 있는 색을 바꾼 사본을 뒤에 한 번 더 싣고, 이름 붙은 색에는 새 값을 넣는다
+    tag.textContent = shopRecolor(shopCssText)
+        + (pal ? `\nhtml:root:root{${shopVars(pal)}}` + (pal.dark ? "" : SHOP_LIGHT_CSS) : "");
+    if (meta) meta.setAttribute("content", pal ? pal.bg : SHOP_BASE.bg);
+    // 테스트 버전의 스킨(data-skin)은 '미드나잇' 으로 돌려 둔다 — 고른 배색이 그 위에 덮인다
+    if (pal && document.documentElement.hasAttribute("data-skin")) document.documentElement.setAttribute("data-skin", "midnight");
+}
+function applyShopLogo() {
+    document.querySelectorAll(".app-logo").forEach((im) => {
+        im.style.display = "";
+        im.src = shopSet.logo || (SHOP_DEFAULT_LOGO + "?v=" + BUILD);
+        im.classList.toggle("is-shop", !!shopSet.logo);
+    });
+    const pv = $("shop-logo-prev");
+    if (pv) pv.src = shopSet.logo || (SHOP_DEFAULT_LOGO + "?v=" + BUILD);
+}
+/** 고른 그림을 로고 크기로 줄여 담는다 (투명 배경은 그대로) */
+function shopReadLogo(file) {
+    return new Promise((resolve, reject) => {
+        if (!file || !/^image\//.test(file.type)) { reject(new Error("그림 파일을 골라 주세요")); return; }
+        const url = URL.createObjectURL(file);
+        const im = new Image();
+        im.onload = () => {
+            try {
+                const k = Math.min(1, 512 / im.naturalWidth, 512 / im.naturalHeight);     // 권장: 정사각형 512px
+                const c = document.createElement("canvas");
+                c.width = Math.max(1, Math.round(im.naturalWidth * k));
+                c.height = Math.max(1, Math.round(im.naturalHeight * k));
+                const x = c.getContext("2d");
+                x.imageSmoothingQuality = "high";
+                x.drawImage(im, 0, 0, c.width, c.height);
+                const out = c.toDataURL("image/png");
+                c.width = 0; c.height = 0;
+                resolve(out);
+            } catch (e) { reject(new Error("이 그림은 쓸 수 없습니다")); } finally { URL.revokeObjectURL(url); }
+        };
+        im.onerror = () => { URL.revokeObjectURL(url); reject(new Error("그림을 읽지 못했습니다")); };
+        im.src = url;
+    });
+}
+function bindShopSettings() {
+    const sheet = $("shop-sheet");
+    if (!sheet) return;
+    const seg = (id, cur, onPick) => {
+        const box = $(id);
+        if (!box) return;        // 화면(index.html)과 코드의 판이 잠깐 어긋나도 여기서 멈추지 않게
+        const paint = (v) => box.querySelectorAll("button").forEach((b) => b.classList.toggle("is-on", b.dataset.v === String(v)));
+        box.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { paint(b.dataset.v); onPick(b.dataset.v); }));
+        paint(cur);
+    };
+    const paintColors = () => {
+        const t = shopSet.theme || { bg: SHOP_BASE.bg, accent: SHOP_BASE.accent };
+        $("shop-bg").value = t.bg;
+        $("shop-accent").value = t.accent;
+        $("shop-presets").querySelectorAll(".shop-preset").forEach((b) =>
+            b.classList.toggle("is-on", b.dataset.bg === t.bg && b.dataset.accent === t.accent));
+    };
+    const setTheme = async (bg, accent) => {
+        bg = bg.toLowerCase(); accent = accent.toLowerCase();
+        shopSet.theme = (bg === SHOP_BASE.bg && accent === SHOP_BASE.accent) ? null : { bg: bg, accent: accent };
+        shopSave();
+        paintColors();
+        await applyShopTheme();
+    };
+    const presets = $("shop-presets");
+    SHOP_PRESETS.forEach((p) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "shop-preset";
+        b.dataset.bg = p.bg; b.dataset.accent = p.accent;
+        const sw = document.createElement("i");
+        sw.style.background = `linear-gradient(90deg, ${p.bg} 0 55%, ${p.accent} 55% 100%)`;
+        const nm = document.createElement("span"); nm.textContent = p.name;
+        b.appendChild(sw); b.appendChild(nm);
+        b.addEventListener("click", () => setTheme(p.bg, p.accent));
+        presets.appendChild(b);
+    });
+    $("shop-bg").addEventListener("input", (e) => setTheme(e.target.value, $("shop-accent").value));
+    $("shop-accent").addEventListener("input", (e) => setTheme($("shop-bg").value, e.target.value));
+    $("shop-color-reset").addEventListener("click", () => setTheme(SHOP_BASE.bg, SHOP_BASE.accent));
+
+    $("shop-logo-file").addEventListener("change", async (e) => {
+        const f = e.target.files && e.target.files[0];
+        e.target.value = "";
+        if (!f) return;
+        try {
+            shopSet.logo = await shopReadLogo(f);
+            if (!shopSave()) { shopSet.logo = null; toast("이 기기에 로고를 저장하지 못했습니다 (저장 공간 부족)", 3600); }
+            applyShopLogo();
+        } catch (err) { toast(err.message); }
+    });
+    $("shop-logo-reset").addEventListener("click", () => { shopSet.logo = null; shopSave(); applyShopLogo(); });
+
+    seg("shop-start", shopSet.start, (v) => {
+        shopSet.start = v === "manual" ? "manual" : "quick";
+        shopSave();
+        // 아직 편집에 들어가지 않았으면 바로 따라간다
+        if (!state.mountedKind) { state.editMode = shopSet.start; updateStepVisibility(); }
+    });
+    seg("shop-stamp", shopSet.stamp, (v) => { shopSet.stamp = v; shopSave(); });
+    seg("shop-size", shopSet.size, async (v) => { shopSet.size = parseFloat(v) || 1; shopSave(); paintPreview(); await applyShopTheme(); });
+    const fonts = $("shop-fonts");
+    const BASE_FAMILY = '"Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif';
+    const familyOf = (f) => (f.family ? f.family + ", " : "") + BASE_FAMILY;
+    /** 미리 보기 상자를 지금 고른 글꼴 · 크기로 */
+    const paintPreview = () => {
+        const f = SHOP_FONTS.find((x) => x.key === shopSet.font) || SHOP_FONTS[0];
+        const box = $("shop-fontprev");
+        if (!box) return;
+        box.style.setProperty("font-family", familyOf(f), "important");
+        box.style.fontSize = Math.round(14 * shopSet.size * 10) / 10 + "px";
+        const size = (SHOP_SIZES.find((z) => parseFloat(z[0]) === shopSet.size) || ["", "보통"])[1];
+        $("shop-fp-name").textContent = f.name + " · " + size;
+    };
+    const paintFonts = () => {
+        fonts.querySelectorAll("button").forEach((b) => b.classList.toggle("is-on", b.dataset.v === shopSet.font));
+        paintPreview();
+    };
+    /** 설정을 열 때 글꼴 여덟 가지를 한꺼번에 받아 둔다 — 단추마다 제 글꼴로 보이게 */
+    const loadAllFonts = () => {
+        if (document.getElementById("shop-font-all")) return;
+        const link = document.createElement("link");
+        link.id = "shop-font-all"; link.rel = "stylesheet";
+        link.href = "https://fonts.googleapis.com/css2?" + SHOP_FONTS.filter((f) => f.g).map((f) => "family=" + f.g).join("&") + "&display=swap";
+        document.head.appendChild(link);
+    };
+    SHOP_FONTS.forEach((f) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.dataset.v = f.key; b.textContent = f.name;
+        b.style.setProperty("font-family", familyOf(f), "important");      // 단추 글씨는 그 글꼴로
+        b.addEventListener("click", async () => { shopSet.font = f.key; shopSave(); paintFonts(); await applyShopTheme(); });
+        fonts.appendChild(b);
+    });
+    paintFonts();
+
+    // 모든 설정 기본값으로 (2026-11-17 원장님 요청)
+    const paintSeg = (id, v) => { const box = $(id); if (box) box.querySelectorAll("button").forEach((b) => b.classList.toggle("is-on", b.dataset.v === String(v))); };
+    const resetAll = $("shop-reset-all");
+    if (resetAll) resetAll.addEventListener("click", async () => {
+        let ok = false;
+        try { ok = await window.pmusConfirm("로고 · 화면 색 · 글꼴 · 글자 크기 · 시작 방식을 모두 처음 상태로 되돌릴까요?"); } catch (e) { ok = false; }
+        if (!ok) return;
+        shopSet = { logo: null, theme: null, start: "quick", resume: 2, font: "default", size: 1, stamp: "tl" };
+        try { localStorage.removeItem(SHOP_KEY); } catch (e) { /* 못 지워도 화면은 되돌린다 */ }
+        if (!state.mountedKind) { state.editMode = "quick"; updateStepVisibility(); }
+        paintColors(); paintFonts(); paintSeg("shop-size", 1); paintSeg("shop-start", "quick"); paintSeg("shop-stamp", "tl");
+        applyShopLogo();
+        await applyShopTheme();
+        toast("모든 설정을 기본값으로 되돌렸습니다");
+    });
+
+    // 언어 (2026-11-20) — 누르면 다시 연다 (i18n.js)
+    const langBox = $("shop-lang");
+    const I18N = window.PMUS_I18N;
+    if (langBox && I18N) {
+        I18N.langs.forEach(([code, name]) => {
+            const b = document.createElement("button");
+            b.type = "button"; b.dataset.v = code; b.textContent = name;
+            b.lang = code;
+            b.classList.toggle("is-on", code === I18N.lang);
+            b.addEventListener("click", () => { if (code !== I18N.lang) I18N.set(code); });
+            langBox.appendChild(b);
+        });
+    }
+
+    $("shop-btn").addEventListener("click", () => { loadAllFonts(); paintColors(); paintFonts(); applyShopLogo(); sheet.hidden = false; });
+    $("shop-close").addEventListener("click", () => { sheet.hidden = true; });
+    sheet.addEventListener("click", (e) => { if (e.target === sheet) sheet.hidden = true; });
+}
+
 (async function init() {
+    // 프로그램 설정 — 화면이 보이기 전에 매장 로고 · 색부터 입힌다
+    // 여기서 오류가 나면 아래 초기화(단추 묶기 · 등록 확인)가 통째로 안 돌아 화면의 어떤 단추도
+    // 먹지 않게 된다 (2026-11-17 현장: "설정을 바꾸고 다시 켰더니 설정 · 버전 단추가 안 눌린다").
+    // 새 판을 받는 사이 화면(index.html)과 코드(app.js)의 판이 어긋나면 그럴 수 있어, 하나씩 감싼다.
+    try { applyShopLogo(); } catch (e) { console.warn("설정: 로고", e); }
+    try { await applyShopTheme(); } catch (e) { console.warn("설정: 색 · 글꼴", e); }
+    try { bindShopSettings(); } catch (e) { console.warn("설정: 화면 묶기", e); }
     await buildDesignGrid();
     bindEvents();
     bindLicenseUI();
@@ -2305,7 +3555,19 @@ function bindDiag() {
     bindEditModeTabs();
     bindDiag();
     $("carry-go").addEventListener("click", startEditing);
+    // 카카오 로그인에서 돌아왔으면 로그인 정보를 받아 서버에 체험 시작을 기록한다
+    let pendingRes = null;
+    if (License.takeLoginFromUrl()) {
+        // 묶음 할인 키를 등록하려고 카카오에 다녀온 경우 — 체험이 아니라 그 키 등록을 이어 간다
+        const pending = License.takePendingToken();
+        if (pending) pendingRes = await License.activate(pending);
+        else await License.syncTrial();
+    }
     await refreshLicense();
+    if (pendingRes) {
+        if (pendingRes.ok) toast(`등록 완료 — ${pendingRes.payload.shop}`);
+        else { showLicError(pendingRes.reason, pendingRes.detail); toast(pendingRes.reason, 4000); }
+    }
     if (!state.lic.active) {            // 등록 전에는 무거운 초기화를 하지 않는다
         hideSplash();
         return;
@@ -2320,6 +3582,10 @@ function bindDiag() {
         hideLoading();
         hideSplash();
     }
+
+    // 다른 앱에 다녀온 사이 앱이 내려갔다 다시 뜬 것이면, 하던 작업을 그 자리로 되돌린다
+    await restoreSession();
+    startSessionKeeper();
 
     // 화면이 다 뜬 뒤에 조용히 확인한다. 새 판이 있을 때만 알린다.
     setTimeout(() => { checkUpdate(true); }, 2500);

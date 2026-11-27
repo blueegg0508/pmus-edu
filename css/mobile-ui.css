@@ -11,7 +11,7 @@
 html.mui-on, html.mui-on body {
     height: 100%;
     overflow: hidden;                 /* 페이지 전체 스크롤 제거 (시트 안에서만 스크롤) */
-    background: #14111c;
+    background: #131014;
     overscroll-behavior: none;
 }
 
@@ -27,7 +27,7 @@ html.mui-on .mui-shell {
     display: flex;
     flex-direction: column;
     font-family: 'Pretendard', 'Apple SD Gothic Neo', sans-serif;
-    color: #F2EEFB;
+    color: #f3ece6;
 }
 
 /* ── 상단 액션바 ─────────────────────────────────────────────────────── */
@@ -40,8 +40,8 @@ html.mui-on .mui-shell {
     align-items: center;
     gap: 8px;
     padding: 7px calc(10px + var(--sa-right)) 7px calc(10px + var(--sa-left));
-    background: #1B1626;
-    border-bottom: 1px solid #372F4A;
+    background: #1b171d;
+    border-bottom: 1px solid #2f2832;
     z-index: 5;
 }
 
@@ -51,21 +51,21 @@ html.mui-on .mui-shell {
     flex: 0 0 auto;
     width: 100%;
     border: 0;
-    border-bottom: 1px solid #372F4A;
-    background: #272236;
-    color: #E8C65A;
+    border-bottom: 1px solid #2f2832;
+    background: #241f27;
+    color: #ebcba9;
     font-family: inherit;
     font-size: 13.5px;
     font-weight: 800;
     padding: calc(11px + var(--sa-top)) 12px 11px;
     cursor: pointer;
 }
-.mui-settings:active { background: #3A3350; }
+.mui-settings:active { background: #322b35; }
 
 .mui-seg {
     display: flex;
-    background: #272236;
-    border: 1px solid #372F4A;
+    background: #241f27;
+    border: 1px solid #2f2832;
     border-radius: 9px;
     padding: 3px;
     gap: 3px;
@@ -74,7 +74,7 @@ html.mui-on .mui-shell {
     appearance: none;
     border: 0;
     background: transparent;
-    color: #A79DC0;
+    color: #a89a92;
     font-family: inherit;
     font-size: 12.5px;
     font-weight: 700;
@@ -83,7 +83,7 @@ html.mui-on .mui-shell {
     cursor: pointer;
     white-space: nowrap;
 }
-.mui-seg button.is-active { background: #C9A227; color: #221C33; }
+.mui-seg button.is-active { background: #c99a72; color: #241812; }
 
 .mui-actions { margin-left: auto; display: flex; gap: 4px; }
 .mui-actions button {
@@ -91,9 +91,9 @@ html.mui-on .mui-shell {
     height: 34px;
     padding: 0 8px;
     border-radius: 8px;
-    border: 1px solid #372F4A;
-    background: #272236;
-    color: #F2EEFB;
+    border: 1px solid #2f2832;
+    background: #241f27;
+    color: #f3ece6;
     font-family: inherit;
     font-size: 11.5px;
     font-weight: 700;
@@ -105,7 +105,7 @@ html.mui-on .mui-shell {
     .mui-actions button { padding: 0 6px; font-size: 10.5px; }
 }
 .mui-actions button:disabled { opacity: .35; }
-.mui-actions button:active:not(:disabled) { background: #3A3350; }
+.mui-actions button:active:not(:disabled) { background: #322b35; }
 
 /* ── 눈썹 이동 대상 칩 ───────────────────────────────────────────────── */
 .mui-chips {
@@ -114,7 +114,7 @@ html.mui-on .mui-shell {
     gap: 5px;
     padding: 7px calc(10px + var(--sa-right)) 7px calc(10px + var(--sa-left));
     background: #191424;
-    border-bottom: 1px solid #2C253D;
+    border-bottom: 1px solid #241f27;
     overflow-x: auto;
     scrollbar-width: none;
 }
@@ -135,7 +135,7 @@ html.mui-on .mui-chips .brow-move-target-btn {
     align-items: center;
     justify-content: center;
     padding: 8px;
-    background: #0F0D16;
+    background: #0e0b0f;
     overflow: hidden;
 }
 /* Before / After 중 하나만 보이게 (아래 크기 규칙보다 특정도가 낮으면
@@ -152,7 +152,7 @@ html.mui-on .mui-stage .customer-photo {
     max-width: 100% !important;
     max-height: 100% !important;
     border-radius: 10px;
-    border: 1px solid #372F4A;
+    border: 1px solid #2f2832;
     touch-action: none;               /* 캔버스 드래그가 페이지 스크롤로 새지 않게 */
 }
 html.mui-on .mui-stage .customer-photo { touch-action: auto; }
@@ -162,9 +162,9 @@ html.mui-on .mui-stage .customer-photo { touch-action: auto; }
     left: 50%;
     bottom: calc(6px + var(--sa-bottom));
     transform: translateX(-50%);
-    background: rgba(15,13,22,.82);
-    border: 1px solid #372F4A;
-    color: #A79DC0;
+    background: rgba(14, 11, 15,.82);
+    border: 1px solid #2f2832;
+    color: #a89a92;
     font-size: 10.5px;
     padding: 4px 10px;
     border-radius: 999px;
@@ -184,8 +184,8 @@ html.mui-on .mui-stage .customer-photo { touch-action: auto; }
     left: 0; right: 0; bottom: 0;
     display: flex;
     flex-direction: column;
-    background: #1B1626;
-    border-top: 1px solid #4A3F63;
+    background: #1b171d;
+    border-top: 1px solid #443b47;
     border-radius: 16px 16px 0 0;
     box-shadow: 0 -10px 30px rgba(0,0,0,.45);
     transition: height .24s cubic-bezier(.22,.61,.36,1);
@@ -222,7 +222,7 @@ html.mui-on .mui-stage .customer-photo { touch-action: auto; }
     padding: 4px 8px 8px;
     overflow-x: auto;
     scrollbar-width: none;
-    border-bottom: 1px solid #2C253D;
+    border-bottom: 1px solid #241f27;
 }
 .mui-tabs::-webkit-scrollbar { display: none; }
 .mui-tabs button {
@@ -230,7 +230,7 @@ html.mui-on .mui-stage .customer-photo { touch-action: auto; }
     flex: 1 0 auto;
     border: 1px solid transparent;
     background: transparent;
-    color: #A79DC0;
+    color: #a89a92;
     font-family: inherit;
     font-size: 11.5px;
     font-weight: 700;
@@ -246,9 +246,9 @@ html.mui-on .mui-stage .customer-photo { touch-action: auto; }
 }
 .mui-tabs button i { font-style: normal; font-size: 15px; }
 .mui-tabs button.is-active {
-    background: rgba(201,162,39,.14);
-    border-color: #C9A227;
-    color: #E8C65A;
+    background: rgba(201, 154, 114,.14);
+    border-color: #c99a72;
+    color: #ebcba9;
 }
 
 .mui-panes {
@@ -261,14 +261,97 @@ html.mui-on .mui-stage .customer-photo { touch-action: auto; }
        이 자리는 시트의 스크롤 영역이므로 손가락을 대고 밀면 스크롤만 되고,
        실수로 슬라이더 값이 바뀌지 않는다. (안드로이드 최소 터치 크기 48dp) */
     padding: 10px calc(48px + var(--sa-right)) calc(36px + var(--sa-bottom)) calc(12px + var(--sa-left));
+}
+
+/* ── 오른쪽 스크롤 막대 (2026-11-10 원장님 요청) ───────────────────────────
+   예전 점선 레일은 '여기를 밀면 스크롤' 이라는 뜻이 전해지지 않아, 조절바 위를 밀어 내리다
+   애써 맞춘 값이 틀어졌다. 윈도우 스크롤 막대처럼 화살표 · 길 · 손잡이를 그대로 보여 준다.
+   손잡이를 끌거나, 길을 눌러 한 쪽씩 넘기거나, 화살표를 눌러 조금씩 움직인다. */
+.mui-sbar {
+    position: absolute;
+    right: calc(8px + var(--sa-right));
+    width: 32px;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    padding: 6px 0 calc(8px + var(--sa-bottom));
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+.mui-sbar[hidden] { display: none; }
+.mui-sbar-btn {
+    flex: 0 0 auto;
+    width: 32px; height: 32px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    background: var(--surface-3, #322b35);
+    border: 1px solid var(--line-2, #443b47);
+    color: var(--text-2, #ddd3cc);
+    cursor: pointer;
+    touch-action: none;
+}
+.mui-sbar-btn:first-child { border-radius: 8px 8px 0 0; }
+.mui-sbar-btn:last-child { border-radius: 0 0 8px 8px; }
+.mui-sbar-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mui-sbar-btn:active { background: var(--line-2, #443b47); }
+.mui-sbar-btn:disabled { color: var(--muted-2, #8b7e77); opacity: .55; }
+.mui-sbar-track {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    background: var(--bg-deep, #0e0b0f);
+    border-left: 1px solid var(--line-2, #443b47);
+    border-right: 1px solid var(--line-2, #443b47);
+}
+/* 낮은 칸(메뉴얼 반쯤 펼침): 화살표 칸을 낮춰 화살표 · 길 · 손잡이를 다 넣는다 */
+.mui-sbar.is-compact { padding: 2px 0 calc(4px + var(--sa-bottom)); }
+.mui-sbar.is-compact .mui-sbar-btn { height: 24px; }
+.mui-sbar.is-compact .mui-sbar-btn svg { width: 12px; height: 12px; }
+.mui-sbar.is-compact .mui-sbar-thumb::after { height: 5px; margin-top: -2px; }
+/* 우리 막대가 있으니 브라우저 기본 막대는 감춘다 (둘이 겹쳐 보이지 않게) */
+html:not(.mui-rail) .mui-panes { scrollbar-width: none; }
+html:not(.mui-rail) .mui-panes::-webkit-scrollbar { display: none; }
+
+/* ── 점선 레일 (예전 모습, 2026-11-14 원장님 요청으로 되돌림) ─────────────
+   mobile-ui.js 의 SCROLL_STYLE 이 "rail" 이면 html 에 mui-rail 이 붙는다.
+   "bar" 로 바꾸면 이 묶음은 꺼지고 위의 스크롤 막대가 다시 나온다. */
+html.mui-rail .mui-sbar { display: none; }
+html.mui-rail .mui-panes {
     /* 스크롤 여백이 어디인지 알려주는 점선 레일 (내용과 함께 흐르지 않게 고정) */
     background-image: repeating-linear-gradient(
-        to bottom, #3A3350 0 5px, transparent 5px 12px);
+        to bottom, var(--surface-3, #322b35) 0 5px, transparent 5px 12px);
     background-repeat: repeat-y;
     background-size: 3px 12px;
     background-position: right calc(21px + var(--sa-right)) top;
     background-attachment: scroll;
 }
+/* 저장 탭에는 조절바가 없으니 오른쪽 스크롤 여백과 점선 레일을 걷는다 */
+html.mui-rail .mui-panes.no-gutter {
+    padding-right: calc(12px + var(--sa-right));
+    background-image: none;
+}
+.mui-sbar-thumb {
+    position: absolute;
+    left: 3px; right: 3px; top: 0;
+    border-radius: 6px;
+    background: var(--muted, #a89a92);
+    touch-action: none;
+    cursor: grab;
+}
+/* 손잡이 가운데 세 줄 — '잡고 끄는 것' 이라는 표시 */
+.mui-sbar-thumb::after {
+    content: "";
+    position: absolute;
+    left: 6px; right: 6px; top: 50%;
+    height: 8px;
+    margin-top: -4px;
+    background: repeating-linear-gradient(to bottom, rgba(0,0,0,.45) 0 2px, transparent 2px 3px);
+}
+.mui-sbar-thumb.is-drag { background: var(--accent, #c99a72); cursor: grabbing; }
+
 .mui-pane { display: none; }
 .mui-pane.is-active { display: block; }
 
@@ -290,7 +373,7 @@ html.mui-on .mui-panes .ctrl-row label {
 html.mui-on .mui-panes input[type="range"] {
     width: 100% !important;
     height: 30px !important;
-    accent-color: #C9A227;
+    accent-color: #c99a72;
     touch-action: pan-y;
 }
 html.mui-on .mui-panes button {
@@ -320,7 +403,7 @@ html.mui-on .mui-panes * { max-width: 100%; }
 .mui-pane-title {
     font-size: 12px;
     font-weight: 800;
-    color: #E8C65A;
+    color: #ebcba9;
     margin: 2px 0 12px;
     letter-spacing: -.2px;
 }
@@ -329,9 +412,9 @@ html.mui-on .mui-panes * { max-width: 100%; }
    손가락으로 쓰는 태블릿(가로로 눕힌 아이패드 등)은 1400px 까지 이 레이아웃을 쓴다
    — mobile-ui.js 맨 위의 조건과 짝을 맞출 것. */
 @media (min-width: 821px) and (pointer: fine), (min-width: 1401px) {
-    html.mui-on .mui-shell { display: none; }
-    html.mui-on #container { display: block !important; }
-    html.mui-on, html.mui-on body { overflow: auto; height: auto; }
+    html.mui-on:not(.mui-force) .mui-shell { display: none; }
+    html.mui-on:not(.mui-force) #container { display: block !important; }
+    html.mui-on:not(.mui-force), html.mui-on:not(.mui-force) body { overflow: auto; height: auto; }
 }
 
 
@@ -347,7 +430,7 @@ html.mui-on .mui-seg .view-btn {
     flex: 0 0 auto;
     background: transparent;
     border: 0;
-    color: #A79DC0;
+    color: #a89a92;
     font-family: inherit;
     font-size: 12.5px;
     font-weight: 700;
@@ -357,17 +440,17 @@ html.mui-on .mui-seg .view-btn {
     transition: none;
 }
 html.mui-on .mui-seg .view-btn.active {
-    background: #C9A227;
-    color: #221C33;
+    background: #c99a72;
+    color: #241812;
     font-weight: 800;
 }
 
 /* 액션바에 들어온 되돌리기 · 원본복원 */
 html.mui-on .mui-actions .btn-contour-action {
     flex: 0 0 auto;
-    background: #272236;
-    color: #F2EEFB;
-    border: 1px solid #372F4A;
+    background: #241f27;
+    color: #f3ece6;
+    border: 1px solid #2f2832;
     border-radius: 8px;
 }
 
@@ -429,10 +512,7 @@ html.mui-on .mui-panes .acc-body > div:last-child { margin-bottom: 0; }
    ========================================================================= */
 
 /* 저장 탭에는 조절바가 없으니 오른쪽 스크롤 여백과 점선 레일을 걷는다 */
-.mui-panes.no-gutter {
-    padding-right: calc(12px + var(--sa-right));
-    background-image: none;
-}
+/* (Build 162: 저장 탭에도 스크롤 막대를 두면서 오른쪽 여백을 다른 탭과 같게 둔다) */
 
 .mui-histtools {
     display: grid;
@@ -443,17 +523,17 @@ html.mui-on .mui-panes .acc-body > div:last-child { margin-bottom: 0; }
 html.mui-on .mui-panes .mui-histtools .mui-histbtn {
     appearance: none;
     min-height: 46px;
-    border: 1px solid #4A3F63;
+    border: 1px solid #443b47;
     border-radius: 10px;
-    background: #272236;
-    color: #E8C65A;
+    background: #241f27;
+    color: #ebcba9;
     font-family: inherit;
     font-size: clamp(11px, 3.4vw, 13px) !important;
     font-weight: 800;
     white-space: nowrap;
     cursor: pointer;
 }
-html.mui-on .mui-panes .mui-histtools .mui-histbtn:active { background: #3A3350; }
+html.mui-on .mui-panes .mui-histtools .mui-histbtn:active { background: #322b35; }
 
 /* ── 비교 화면 ──────────────────────────────────────────────────────────
    상담용 화면이라 버튼·설명을 걷어내고 사진만 크게 깐다.
@@ -464,7 +544,7 @@ html.mui-on .mui-panes .mui-histtools .mui-histbtn:active { background: #3A3350;
     z-index: 40;
     display: flex;
     flex-direction: column;
-    background: #0F0D16;
+    background: #0e0b0f;
 }
 .mui-compare-bar {
     flex: 0 0 auto;
@@ -472,14 +552,14 @@ html.mui-on .mui-panes .mui-histtools .mui-histbtn:active { background: #3A3350;
     align-items: center;
     gap: 10px;
     padding: calc(10px + var(--sa-top)) calc(12px + var(--sa-right)) 10px calc(12px + var(--sa-left));
-    background: #1B1626;
-    border-bottom: 1px solid #372F4A;
+    background: #1b171d;
+    border-bottom: 1px solid #2f2832;
 }
 .mui-compare-title {
     flex: 0 0 auto;
     font-size: 14px;
     font-weight: 800;
-    color: #F2EEFB;
+    color: #f3ece6;
     white-space: nowrap;
 }
 /* 버튼 두 개가 자리를 차지하면 안내 문구부터 줄인다 (좁은 화면에서는 감춘다) */
@@ -488,7 +568,7 @@ html.mui-on .mui-panes .mui-histtools .mui-histbtn:active { background: #3A3350;
     min-width: 0;
     font-size: 11px;
     line-height: 1.3;
-    color: #A79DC0;
+    color: #a89a92;
     margin-right: auto;
     overflow: hidden;
 }
@@ -500,10 +580,10 @@ html.mui-on .mui-panes .mui-histtools .mui-histbtn:active { background: #3A3350;
     appearance: none;
     flex: 0 0 auto;
     white-space: nowrap;
-    border: 1px solid #4A3F63;
+    border: 1px solid #443b47;
     border-radius: 8px;
-    background: #C9A227;
-    color: #221C33;
+    background: #c99a72;
+    color: #241812;
     font-family: inherit;
     font-size: 12.5px;
     font-weight: 800;
@@ -529,8 +609,8 @@ html.mui-on .mui-panes .mui-histtools .mui-histbtn:active { background: #3A3350;
 .mui-compare-cell { flex: 0 0 calc(50% - 4px); }
 .mui-compare-cell {
     margin: 0;
-    background: #1B1626;
-    border: 1px solid #372F4A;
+    background: #1b171d;
+    border: 1px solid #2f2832;
     border-radius: 10px;
     overflow: hidden;
     cursor: pointer;
@@ -539,7 +619,7 @@ html.mui-on .mui-panes .mui-histtools .mui-histbtn:active { background: #3A3350;
     touch-action: pan-y;
 }
 .mui-compare-cell.is-zoomed {
-    border-color: #C9A227;
+    border-color: #c99a72;
     z-index: 1;
 }
 .mui-compare-cell img {
@@ -554,23 +634,23 @@ html.mui-on .mui-panes .mui-histtools .mui-histbtn:active { background: #3A3350;
     display: block;
     width: 100%;
     height: auto;
-    background: #0F0D16;
+    background: #0e0b0f;
 }
 .mui-compare-cell figcaption {
     /* 확대하면 사진이 자기 상자 밖으로 넘쳐 이름표를 덮는다. 위로 올려 둔다. */
     position: relative;
     z-index: 2;
-    background: #1B1626;
+    background: #1b171d;
     padding: 7px 8px;
     font-size: 10.5px;
     font-weight: 700;
-    color: #A79DC0;
+    color: #a89a92;
     text-align: center;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.mui-compare-cell.is-wide figcaption { font-size: 12px; color: #E8C65A; }
+.mui-compare-cell.is-wide figcaption { font-size: 12px; color: #ebcba9; }
 
 
 /* ── 저장 탭의 히스토리 카드 ─────────────────────────────────────────────
@@ -618,10 +698,10 @@ html.mui-on .mui-panes .mui-step .mui-step-btn {
     min-height: 34px;
     flex: 0 0 auto;
     padding: 0 !important;
-    border: 1px solid #4A3F63;
+    border: 1px solid #443b47;
     border-radius: 9px;
-    background: #2C2540;
-    color: #F2EEFB;
+    background: #241f27;
+    color: #f3ece6;
     font-family: inherit;
     font-size: 18px !important;
     font-weight: 700;
@@ -631,10 +711,47 @@ html.mui-on .mui-panes .mui-step .mui-step-btn {
     touch-action: pan-y;
 }
 html.mui-on .mui-panes .mui-step .mui-step-btn:active {
-    background: #C9A227;
-    color: #221C33;
-    border-color: #C9A227;
+    background: #c99a72;
+    color: #241812;
+    border-color: #c99a72;
 }
+
+/* ── 조절바 잠금 ────────────────────────────────────────────────────────
+   잠그면 조절바가 손가락에 반응하지 않는다. pointer-events 를 끄므로 그 위에서
+   밀어도 시트가 그대로 스크롤된다. */
+html.mui-on .mui-panes .mui-lock {
+    appearance: none;
+    height: 30px;
+    min-height: 30px;
+    flex: 0 0 auto;
+    /* − 버튼 바로 왼쪽 (.mui-step 안 맨 앞). 폭을 고정해 줄마다 같은 자리에 선다 */
+    margin: 0;
+    min-width: 66px;
+    padding: 0 8px !important;
+    white-space: nowrap;
+    font-size: 12.5px !important;
+    font-weight: 700;
+    border: 1px solid #443b47;
+    border-radius: 9px;
+    background: #241f27;
+    font-family: inherit;
+    line-height: 1;
+    color: inherit;
+    opacity: .75;
+    cursor: pointer;
+    touch-action: pan-y;
+}
+html.mui-on .mui-panes .ctrl-row.is-locked .mui-lock {
+    opacity: 1;
+    background: #c99a72;
+    border-color: #c99a72;
+    color: #241812;
+}
+html.mui-on .mui-panes .ctrl-row.is-locked input[type="range"] {
+    pointer-events: none;
+    opacity: .4;
+}
+html.mui-on .mui-panes .ctrl-row.is-locked .mui-step-btn { opacity: .35; }
 
 /* ── 눈썹 무대: 시술 전 사진 + 결과 캔버스 겹치기 ───────────────────────
    둘을 같은 그리드 칸에 넣으면 크기 규칙(max-width/height)이 똑같이 걸려
@@ -642,8 +759,11 @@ html.mui-on .mui-panes .mui-step .mui-step-btn:active {
    getBoundingClientRect 도 원래대로 남아 드래그 좌표가 어긋나지 않는다. */
 html.mui-on .mui-stage > .mui-shot {
     display: grid !important;
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr;
+    /* minmax(0, …) — 그냥 1fr 이면 칸이 사진 원래 높이만큼 늘어나 세로로 긴 사진이
+       가로 화면(PC · 눕힌 태블릿)에서 아래가 잘렸다. 칸을 무대 크기에 묶어야
+       사진의 max-height:100% 가 먹어 처음부터 사진 전체가 보인다 (2026-10-15). */
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     align-self: stretch;
     flex: 1 1 auto;
     place-items: center;
@@ -664,7 +784,7 @@ html.mui-on .mui-shot > .mui-before {
     max-width: 100%;
     max-height: 100%;
     border-radius: 10px;
-    border: 1px solid #372F4A;
+    border: 1px solid #2f2832;
     pointer-events: none;
 }
 
@@ -721,7 +841,7 @@ html.mui-on .mui-shot.is-compare > .mui-split {
     box-sizing: border-box;
     width: 26px; height: 26px;
     border-radius: 50%;
-    background: rgba(20,17,28,.86) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
+    background: rgba(19, 16, 20,.86) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
     border: 1.5px solid rgba(255,255,255,.9);
 }
 
@@ -729,16 +849,16 @@ html.mui-on .mui-shot.is-compare > .mui-split {
 .mui-modebar {
     flex: 0 0 auto;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr 1fr 1fr;
     gap: 6px;
     padding: 2px 10px 8px;
 }
 .mui-modebar button {
     appearance: none;
-    border: 1px solid #3A3154;
+    border: 1px solid #2f2832;
     border-radius: 10px;
-    background: #221C31;
-    color: #A79DC0;
+    background: #241f27;
+    color: #a89a92;
     font-family: inherit;
     /* 좁은 기기에서 글자가 두 줄로 접히면 버튼이 부풀어 사진을 가린다 */
     font-size: clamp(11px, 3.4vw, 13px);
@@ -749,15 +869,25 @@ html.mui-on .mui-shot.is-compare > .mui-split {
     cursor: pointer;
 }
 .mui-modebar button.is-active {
-    background: #3D2F63;
-    border-color: #7B5CFF;
-    color: #F2EEFB;
+    background: #3a2d26;
+    border-color: #c99a72;
+    color: #f3ece6;
 }
 
 /* ── 퀵 패널 ────────────────────────────────────────────────────────────
    .mui-panes 클래스를 같이 달고 있어 스크롤 여백·조절바 크기 규칙은
    메뉴얼과 똑같이 물려받는다. 여기서는 보이고 감추는 것만 정한다. */
 .mui-quick { display: none; }
+/* 즐겨찾기 판 (2026-11-20) */
+.mui-favpane { display: none; }
+.mui-sheet.is-fav > .mui-tabs,
+.mui-sheet.is-fav > .mui-panes:not(.mui-favpane) { display: none; }
+.mui-sheet.is-fav > .mui-favpane { display: block; }
+.mui-favempty { margin: 18px 4px; padding: 16px; border: 1px dashed var(--line-2, #443b47); border-radius: 12px; color: var(--muted, #a89a92); font-size: 13px; line-height: 1.6; text-align: center; }
+.mui-favempty b { color: var(--accent-2, #ebcba9); }
+.mui-favhint { margin: 6px 4px 14px; font-size: 11.5px; color: var(--muted-2, #8b7e77); }
+.mui-favstar { flex: none; min-width: 32px; min-height: 32px !important; padding: 0 4px; margin-right: 4px; border-radius: 8px; background: transparent; border: 1px solid var(--line-2, #443b47); color: var(--muted, #a89a92); font-size: 16px !important; line-height: 1; cursor: pointer; }
+.mui-favstar.is-on { color: var(--accent, #c99a72); border-color: var(--accent, #c99a72); }
 .mui-sheet.is-quick > .mui-tabs,
 .mui-sheet.is-quick > .mui-panes:not(.mui-quick) { display: none; }
 .mui-sheet.is-quick > .mui-quick { display: block; }
@@ -766,7 +896,7 @@ html.mui-on .mui-shot.is-compare > .mui-split {
     font-size: 11px;
     font-weight: 700;
     letter-spacing: .06em;
-    color: #8C82A8;
+    color: #8b7e77;
     margin: 4px 0 10px;
 }
 .mui-qslot + .mui-qhead,
@@ -778,6 +908,13 @@ html.mui-on .mui-shot.is-compare > .mui-split {
     grid-template-columns: repeat(4, 1fr);
     gap: 8px;
 }
+/* 입술 시술 기법 (내추럴 · 풀립 · 틴트립) */
+.mui-qtech { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 0 6px; }
+.mui-qtech button { min-height: 44px; border-radius: 10px; background: var(--surface-2, #241f27); border: 1px solid var(--line-2, #443b47); color: var(--text-2, #ddd3cc); font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.mui-qtech button.is-on { background: var(--accent, #c99a72); border-color: var(--accent, #c99a72); color: var(--on-accent, #241812); }
+/* 입술 대표 색상: 쿨톤 · 웜톤 — 이름표 한 칸 + 색 셋 */
+.mui-qcolors.is-toned { grid-template-columns: 44px repeat(3, 1fr); align-items: center; }
+.mui-qtone { font-size: 12px; font-weight: 700; color: var(--muted, #a89a92); text-align: center; }
 .mui-qcolor {
     appearance: none;
     display: flex;
@@ -794,20 +931,20 @@ html.mui-on .mui-shot.is-compare > .mui-split {
     display: block;
     width: 34px; height: 34px;
     border-radius: 50%;
-    border: 2px solid #2C253D;
+    border: 2px solid #241f27;
     box-shadow: 0 1px 4px rgba(0,0,0,.4);
 }
 .mui-qcolor > em {
     font-style: normal;
     font-size: 10.5px;
     line-height: 1.25;
-    color: #A79DC0;
+    color: #a89a92;
     text-align: center;
     word-break: keep-all;
 }
-.mui-qcolor.is-active { border-color: #7B5CFF; background: #2A2340; }
-.mui-qcolor.is-active > i { border-color: #F2EEFB; }
-.mui-qcolor.is-active > em { color: #F2EEFB; font-weight: 700; }
+.mui-qcolor.is-active { border-color: #c99a72; background: #3a2d26; }
+.mui-qcolor.is-active > i { border-color: #f3ece6; }
+.mui-qcolor.is-active > em { color: #f3ece6; font-weight: 700; }
 
 /* 세부 조정으로 넘어가는 버튼 */
 .mui-qswitch {
@@ -815,10 +952,10 @@ html.mui-on .mui-shot.is-compare > .mui-split {
     display: block;
     width: 100%;
     margin-top: 18px;
-    border: 1px dashed #4A3F63;
+    border: 1px dashed #443b47;
     border-radius: 12px;
-    background: #221C31;
-    color: #A79DC0;
+    background: #241f27;
+    color: #a89a92;
     font-family: inherit;
     font-size: 13px;
     font-weight: 600;
@@ -852,10 +989,10 @@ html.mui-on .mui-shot.is-compare > .mui-split {
     gap: 5px;
     scroll-snap-align: center;
     padding: 8px 6px;
-    border: 1.5px solid #3A3154;
+    border: 1.5px solid #2f2832;
     border-radius: 12px;
-    background: #221C31;
-    color: #A79DC0;
+    background: #241f27;
+    color: #a89a92;
     font-family: inherit;
     cursor: pointer;
 }
@@ -874,9 +1011,9 @@ html.mui-on .mui-shot.is-compare > .mui-split {
     word-break: keep-all;
 }
 .mui-qdesign.is-active {
-    border-color: #7B5CFF;
-    background: #2E2547;
-    color: #F2EEFB;
+    border-color: #c99a72;
+    background: #3a2d26;
+    color: #f3ece6;
 }
 .mui-qdesign.is-active img { filter: brightness(0) invert(1); }
 
@@ -887,17 +1024,17 @@ html.mui-on .mui-compare-cell img {
     display: block;
     width: 100%;
     height: auto;
-    background: #0F0D16;
+    background: #0e0b0f;
 }
 
 .mui-compare-save {
     appearance: none;
     flex: 0 0 auto;
     white-space: nowrap;
-    border: 1px solid #4A3F63;
+    border: 1px solid #443b47;
     border-radius: 8px;
-    background: #2C2540;
-    color: #F2EEFB;
+    background: #241f27;
+    color: #f3ece6;
     font-family: inherit;
     font-size: 12.5px;
     font-weight: 700;
@@ -921,15 +1058,15 @@ html.mui-on .mui-compare-cell img {
     align-items: center;
     gap: 10px;
     padding: calc(10px + var(--sa-top)) calc(12px + var(--sa-right)) 10px calc(12px + var(--sa-left));
-    background: #1B1626;
-    border-bottom: 1px solid #372F4A;
+    background: #1b171d;
+    border-bottom: 1px solid #2f2832;
 }
 .mui-lightbox-title {
     flex: 1 1 auto;
     min-width: 0;
     font-size: 13.5px;
     font-weight: 800;
-    color: #F2EEFB;
+    color: #f3ece6;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -938,10 +1075,10 @@ html.mui-on .mui-compare-cell img {
     appearance: none;
     flex: 0 0 auto;
     white-space: nowrap;
-    border: 1px solid #4A3F63;
+    border: 1px solid #443b47;
     border-radius: 8px;
-    background: #C9A227;
-    color: #221C33;
+    background: #c99a72;
+    color: #241812;
     font-family: inherit;
     font-size: 12.5px;
     font-weight: 800;
@@ -977,10 +1114,10 @@ html.mui-on .mui-actions .mui-wipe {
     appearance: none;
     flex: 0 0 auto;
     white-space: nowrap;
-    border: 1px solid #7A3B4A;
+    border: 1px solid #6b3c44;
     border-radius: 9px;
     background: #2E1B22;
-    color: #F0B7C2;
+    color: #e8b4b8;
     font-family: inherit;
     font-weight: 700;
     cursor: pointer;
@@ -1085,8 +1222,8 @@ html.mui-on .mui-chips.mui-chips > * {
    줄에서 혼자 튀지 않도록 톤을 낮춘다. */
 html.mui-on .mui-chips .btn-extract-main {
     background: #3A3020 !important;
-    color: #F0D480 !important;
-    border: 1px solid #6B5628 !important;
+    color: #ebcba9 !important;
+    border: 1px solid #6e5440 !important;
     box-shadow: none !important;
     font-weight: 700 !important;
 }
@@ -1125,7 +1262,7 @@ html.mui-on.mui-land .mui-sheet[data-snap] {
     width: var(--panel-w);
     height: auto;
     border-top: 0;
-    border-left: 1px solid #4A3F63;
+    border-left: 1px solid #443b47;
     border-radius: 0;
     box-shadow: -10px 0 30px rgba(0,0,0,.35);
     transition: none;
@@ -1139,13 +1276,13 @@ html.mui-on.mui-land .mui-hint { left: calc((100% - var(--panel-w)) / 2); }
     margin: 0 10px 6px;
     padding: 8px 12px;
     border-radius: 10px;
-    background: rgba(201, 162, 39, .14);
-    border: 1px solid rgba(201, 162, 39, .55);
-    color: #F2E3B0;
+    background: rgba(201, 154, 114, .14);
+    border: 1px solid rgba(201, 154, 114, .55);
+    color: #ebcba9;
     font-size: 12.5px;
     line-height: 1.4;
 }
-.mui-sidenote b { color: #FFD866; }
+.mui-sidenote b { color: #ebcba9; }
 .mui-sidenote.is-right { text-align: right; }
 .mui-sidenote[hidden] { display: none; }
 
@@ -1165,11 +1302,11 @@ html.mui-on.mui-land .mui-hint { left: calc((100% - var(--panel-w)) / 2); }
     flex: 0 0 auto;
     margin-right: -6px;
     padding: 7px 13px 8px;
-    border: 1px solid #4A3F63;
+    border: 1px solid #443b47;
     border-bottom: 0;
     border-radius: 10px 10px 0 0;
-    background: linear-gradient(180deg, #2E2741, #241E33);
-    color: #A79DC0;
+    background: linear-gradient(180deg, #29232c, #1f1a21);
+    color: #a89a92;
     font-family: inherit;
     font-size: 12px;
     font-weight: 700;
@@ -1180,9 +1317,9 @@ html.mui-on.mui-land .mui-hint { left: calc((100% - var(--panel-w)) / 2); }
     z-index: calc(10 - var(--i, 0));
 }
 .mui-idx-tab.is-on {
-    background: #1F1A2C;
-    color: #F2D57A;
-    border-color: #6A5A3A;
+    background: #1b171d;
+    color: #ebcba9;
+    border-color: #6e5440;
     transform: none;
     padding-bottom: 11px;
     z-index: 20;
@@ -1193,30 +1330,105 @@ html.mui-on.mui-land .mui-hint { left: calc((100% - var(--panel-w)) / 2); }
     left: 9px; right: 9px; top: -1px;
     height: 3px;
     border-radius: 0 0 3px 3px;
-    background: #C9A227;
+    background: #c99a72;
 }
 .mui-idx-panel {
     position: relative;
     z-index: 15;
     padding: 10px 8px 6px;
-    border: 1px solid #6A5A3A;
+    border: 1px solid #6e5440;
     border-radius: 0 12px 12px 12px;
-    background: #1F1A2C;
+    background: #1b171d;
 }
 .mui-idx-panel .mui-qdesigns { margin: 0; }
 .mui-qdesigns-empty {
     padding: 14px 8px;
-    color: #A79DC0;
+    color: #a89a92;
     font-size: 12px;
     line-height: 1.5;
     text-align: center;
 }
-.mui-qdesigns-empty b { color: #E8C65A; }
+.mui-qdesigns-empty b { color: #ebcba9; }
 
 /* 탭 다섯 개가 좁은 폰에서도 한 줄에 다 보이게 */
 .mui-idx-tabs { overflow: visible; padding: 0 2px; }
 .mui-idx-tab { flex: 1 1 auto; min-width: 0; padding-left: 3px; padding-right: 3px; margin-right: -3px; text-align: center; font-size: clamp(10px, 3vw, 12px); }
 
 /* 눈썹산 위치 조절바 양 끝 안내 */
-.peak-ends { display: flex; justify-content: space-between; margin-top: 2px; font-size: 10.5px; color: #A79DC0; }
+.peak-ends { display: flex; justify-content: space-between; margin-top: 2px; font-size: 10.5px; color: #a89a92; }
 
+
+/* 입술 퀵: 좌우 대칭 맞추기 (대표 색상 바로 밑) */
+.mui-qsym {
+    appearance: none; display: block; width: 100%; margin: 12px 0 16px; padding: 11px 0; min-height: 44px;
+    border: 1px solid var(--accent-line, #6e5440); border-radius: 12px; background: var(--surface-2, #241f27);
+    color: var(--accent-2, #ebcba9); font-family: inherit; font-size: 13.5px; font-weight: 800; cursor: pointer;
+}
+.mui-qsym:active { background: var(--surface-3, #322b35); }
+
+/* 눈썹: 디자인 지우개 · 비틀어 돌리기 안내 (2026-10-27) */
+.erase-block { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.btn-erase-mode, .btn-erase-clear {
+    appearance: none; display: block; width: 100%; padding: 11px 0; min-height: 44px;
+    border: 1px solid var(--accent-line, #6e5440); border-radius: 12px; background: var(--surface-2, #241f27);
+    color: var(--accent-2, #ebcba9); font-family: inherit; font-size: 13.5px; font-weight: 800; cursor: pointer;
+}
+.btn-erase-mode.is-on { background: var(--accent-2, #ebcba9); color: #1a1422; border-color: transparent; }
+.btn-erase-clear { color: #cfc6e6; font-weight: 700; }
+.btn-erase-clear:disabled { opacity: .4; cursor: default; }
+.erase-note, .rot-note { margin: 0; font-size: 11.5px; line-height: 1.5; color: #a89a92; }
+.rot-note { margin-top: 8px; }
+canvas.erase-on { cursor: crosshair !important; }
+.erase-head { margin-top: 6px; font-size: 13px; font-weight: 800; color: var(--accent-2, #ebcba9); }
+.erase-block .erase-head:first-child { margin-top: 0; }
+.mui-qsym.btn-heal-mode { margin: 8px 0 12px; }
+.mui-qsym.is-on { background: var(--accent-2, #ebcba9); color: #1a1422; border-color: transparent; }
+
+/* 기법 A ↔ B 비교 (2026-10-30) */
+.mui-seg .mui-seg-ab { font-weight: 800; letter-spacing: -.01em; }
+.mui-vtag {
+    position: absolute; z-index: 6; pointer-events: none;
+    padding: 5px 11px; border-radius: 999px;
+    background: rgba(20, 16, 26, .82); color: #F3D774;
+    font-size: 12.5px; font-weight: 800; line-height: 1.3;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .35);
+}
+html.mui-on .mui-stage > .mui-vtag.is-on { display: block !important; }
+.mui-hint .mui-abbtn {
+    appearance: none; margin-left: 6px; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--accent-line, #6e5440); background: var(--surface-2, #241f27);
+    color: var(--accent-2, #ebcba9); font: inherit; font-size: 12px; font-weight: 800; cursor: pointer;
+}
+.mui-hint.is-flash { color: var(--accent-2, #ebcba9); font-weight: 700; }
+.mui-absave { margin-top: 8px; }
+.lip-heal-block { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+
+/* ── 눕힌 폰 (2026-11-24 원장님: "핸드폰 가로모드도 태블릿처럼 — 아이폰 · 안드로이드") ──
+   mobile-ui.js layoutLand() 가 가로 + 높이 500px 이하에서 .mui-land-phone 을 붙인다.
+   높이가 360~430px 뿐이라 사진 위 두 줄(사진·디자인 변경 · 시술 전/디자인/비교 · 이동 대상 칩)을 얇게, 한 줄로 */
+html.mui-on.mui-land-phone { --panel-w: clamp(280px, 42vw, 390px); }
+html.mui-on.mui-land-phone .mui-topbar { padding-top: 4px; padding-bottom: 4px; gap: 6px; }
+html.mui-on.mui-land-phone .mui-topbar button,
+html.mui-on.mui-land-phone .mui-settings { min-height: 30px; padding-top: 3px; padding-bottom: 3px; font-size: 11.5px; }
+html.mui-on.mui-land-phone .mui-chips { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; padding-top: 3px; padding-bottom: 3px; gap: 6px; }
+html.mui-on.mui-land-phone .mui-chips::-webkit-scrollbar { display: none; }
+html.mui-on.mui-land-phone .mui-chips > * { flex: 0 0 auto; min-height: 28px; padding: 3px 10px !important; font-size: 11.5px !important; white-space: nowrap; }
+html.mui-on.mui-land-phone .mui-hint { display: none; }
+html.mui-on.mui-land-phone .mui-modebar button { min-height: 36px; font-size: 13px; }
+html.mui-on.mui-land-phone .mui-sheet { font-size: 13px; }
+html.mui-on.mui-land-phone .mui-topbar .mui-seg button { font-size: 11.5px !important; padding: 4px 8px !important; min-height: 30px !important; }
+html.mui-on.mui-land-phone .mui-topbar .mui-actions button { font-size: 11.5px !important; padding: 4px 7px !important; min-height: 30px !important; min-width: 30px !important; }
+html.mui-on.mui-land-phone .mui-topbar .mui-settings { font-size: 11.5px !important; padding: 4px 9px !important; min-height: 30px !important; }
+/* 눕힌 폰은 위 줄 폭이 좁다 — 가운데 맞춤 대신 [사진·디자인 변경] [보기 전환(넘치면 밀어서)] [되돌리기 · 초기화] 차례로 */
+html.mui-on.mui-land-phone .mui-topbar { grid-template-columns: auto minmax(0, 1fr) auto !important; }
+html.mui-on.mui-land-phone .mui-topbar > .mui-seg { justify-self: start; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+html.mui-on.mui-land-phone .mui-topbar > .mui-seg::-webkit-scrollbar { display: none; }
+/* 눕힌 폰 오른쪽 패널 — 좁아서 조절바 이름이 한 글자씩 세로로 꺾였다. 패널을 조금 넓히고 「잠금」 글자는 자물쇠 그림만 */
+html.mui-on.mui-land-phone { --panel-w: clamp(300px, 46vw, 420px); }
+html.mui-on.mui-land-phone .mui-sheet .ctrl-row label { font-size: 12.5px; }
+html.mui-on.mui-land-phone .mui-sheet .mui-lock { font-size: 0 !important; padding: 4px 6px !important; min-width: 30px; }
+html.mui-on.mui-land-phone .mui-sheet .mui-lock svg { width: 15px; height: 15px; }
+html.mui-on.mui-land-phone .mui-sheet .mui-step-btn,
+html.mui-on.mui-land-phone .mui-sheet .mui-favstar { min-width: 28px !important; min-height: 28px !important; padding: 2px !important; }
+html.mui-on.mui-land-phone .mui-sheet .ctrl-row label > li-t { white-space: nowrap; font-size: 12px; }

@@ -38,7 +38,7 @@ function newCanvas(w, h) {
     // CPU 쪽에 두면 옮길 일이 없다.
     const ctx = c.getContext("2d", { willReadFrequently: true });
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
+    ctx.imageSmoothingQuality = "medium";   // "high" 는 일부 아이패드에서 투명 그림에 줄무늬 (resizeTo 참고)
     return { c, ctx };
 }
 
@@ -162,10 +162,112 @@ export function sharpenAlpha(src, amount = 0.55) {
     return c;
 }
 
+/**
+ * 줄이기는 브라우저에 맡기지 않고 직접 한다 (면적 평균, 투명도 보존).
+ *
+ * 일부 아이패드(iPadOS 26 · 2026-10-19 원장님 기기)에서 투명한 눈썹 그림을
+ * 브라우저의 고품질 축소(imageSmoothingQuality "high")로 줄이면 눈썹 결이
+ * 세로 1자 줄무늬로 나왔다. 사진(불투명)은 멀쩡했다. 그래서 투명한 그림을
+ * 줄일 때는 픽셀을 직접 평균 낸다 — 어느 기기에서나 같은 결과가 나온다.
+ * 키우기(드묾)와, 픽셀을 읽지 못하는 기기에서는 예전 방식으로 그린다.
+ */
 export function resizeTo(src, w, h) {
+    w = Math.max(1, Math.round(w) || 1);
+    h = Math.max(1, Math.round(h) || 1);
+    // 키울 때도 직접 한다 (2026-10-29): 얼굴을 가까이 찍은 사진은 눈썹 그림을 키우게 되는데,
+    // 아이패드는 키울 때도 투명 그림에 세로 줄무늬를 만들었다.
+    if (w !== src.width || h !== src.height) {
+        try { return resampleArea(src, w, h); }
+        catch (e) { console.warn("직접 줄이기 실패 — 브라우저 축소로 대신합니다", e); }
+    }
     const { c, ctx } = newCanvas(w, h);
+    ctx.imageSmoothingQuality = "medium";
     ctx.drawImage(src, 0, 0, c.width, c.height);
     return c;
+}
+
+/** 면적 평균 축소 (가로 → 세로 두 번). 색은 투명도를 곱해 평균 내 가장자리에 검은 테가 생기지 않게 한다. */
+export function resampleArea(src, w, h) {
+    const sw = src.width, sh = src.height;
+    const { c: sc, ctx: sx } = newCanvas(sw, sh);
+    sx.drawImage(src, 0, 0);
+    const sd = sx.getImageData(0, 0, sw, sh).data;
+    releaseCanvas(sc);
+
+    // 한 줄을 n → m 칸으로 바꿀 때 각 칸이 쓰는 원본 칸과 비중
+    // 줄이기: 덮는 범위의 면적 평균 / 키우기: 이웃 두 칸 사이를 선형으로
+    function plan(n, m) {
+        const out = [], k = n / m;
+        if (m > n) {
+            for (let i = 0; i < m; i++) {
+                const x = Math.max(0, Math.min(n - 1, (i + 0.5) * k - 0.5));
+                const j = Math.floor(x), f = x - j;
+                out.push(j + 1 < n && f > 1e-6 ? [j, 1 - f, j + 1, f] : [j, 1]);
+            }
+            return out;
+        }
+        for (let i = 0; i < m; i++) {
+            const a = i * k, b = Math.min(n, (i + 1) * k);
+            const parts = [];
+            for (let j = Math.floor(a); j < Math.ceil(b); j++) {
+                const wgt = Math.min(b, j + 1) - Math.max(a, j);
+                if (wgt > 1e-6) parts.push(j, wgt / (b - a));
+            }
+            out.push(parts);
+        }
+        return out;
+    }
+    const px = w !== sw ? plan(sw, w) : null, py = h !== sh ? plan(sh, h) : null;
+    const tw = px ? w : sw;
+
+    // 1) 가로 (투명도를 곱한 값으로)
+    const mid = new Float32Array(tw * sh * 4);
+    for (let y = 0; y < sh; y++) {
+        for (let x = 0; x < tw; x++) {
+            let r = 0, g = 0, b = 0, a = 0;
+            if (px) {
+                const parts = px[x];
+                for (let t = 0; t < parts.length; t += 2) {
+                    const i = (y * sw + parts[t]) * 4, wt = parts[t + 1], al = sd[i + 3] * wt;
+                    r += sd[i] * al; g += sd[i + 1] * al; b += sd[i + 2] * al; a += al;
+                }
+            } else {
+                const i = (y * sw + x) * 4, al = sd[i + 3];
+                r = sd[i] * al; g = sd[i + 1] * al; b = sd[i + 2] * al; a = al;
+            }
+            const o = (y * tw + x) * 4;
+            mid[o] = r; mid[o + 1] = g; mid[o + 2] = b; mid[o + 3] = a;
+        }
+    }
+    // 2) 세로
+    const th = py ? h : sh;
+    const { c, ctx } = newCanvas(tw, th);
+    const img = ctx.createImageData(tw, th), d = img.data;
+    for (let y = 0; y < th; y++) {
+        for (let x = 0; x < tw; x++) {
+            let r = 0, g = 0, b = 0, a = 0;
+            if (py) {
+                const parts = py[y];
+                for (let t = 0; t < parts.length; t += 2) {
+                    const i = (parts[t] * tw + x) * 4, wt = parts[t + 1];
+                    r += mid[i] * wt; g += mid[i + 1] * wt; b += mid[i + 2] * wt; a += mid[i + 3] * wt;
+                }
+            } else {
+                const i = (y * tw + x) * 4;
+                r = mid[i]; g = mid[i + 1]; b = mid[i + 2]; a = mid[i + 3];
+            }
+            const o = (y * tw + x) * 4;
+            if (a > 0) { d[o] = r / a; d[o + 1] = g / a; d[o + 2] = b / a; }
+            d[o + 3] = a;
+        }
+    }
+    ctx.putImageData(img, 0, 0);
+    if (tw === w && th === h) return c;
+    // 한 방향만 줄인 경우(다른 방향은 키우기) — 나머지는 그리기로
+    const { c: c2, ctx: x2 } = newCanvas(w, h);
+    x2.drawImage(c, 0, 0, w, h);
+    releaseCanvas(c);
+    return c2;
 }
 
 export function mirror(src) {
@@ -277,6 +379,68 @@ function fitHeadToNose(browImg, brows, eyes, w0, gap) {
 }
 
 /**
+ * 눈썹 황금비율 가이드대로 앞머리 · 꼬리 자리를 잡는다 (2026-11-02 원장님 요청 —
+ * 상담 때마다 손으로 맞추지 않게 처음부터 가이드 위치에 얹는다).
+ *
+ *   앞머리 = 콧방울 바깥 끝에서 수직으로 올린 선
+ *   꼬리   = 콧방울에서 눈꼬리를 지나 이어 간 선이 눈썹 높이와 만나는 곳
+ *   눈썹산은 디자인 그림 그대로 둔다 — 눈동자 끝에 맞추려고 산을 옮겼더니 디자인 모양이
+ *   변형돼 보였다 (2026-11-02 원장님). 기준선은 눈썹산 조절바를 움직일 때 보인다.
+ *
+ * 좌우는 두 콧방울의 가운데를 기준으로 거울처럼 같게 놓는다 (양쪽 평균).
+ * 반환값은 fitHeadToNose 와 같은 꼴이다. 콧방울을 못 찾았거나 값이 말이 안 되면 null.
+ */
+function fitGolden(browImg, brows, eyes, w0, gap) {
+    const L = brows.left, R = brows.right;
+    if (!L.alar || !R.alar || !L.peakRef || !R.peakRef || !L.peakRef.corner || !R.peakRef.corner) return null;
+    const rad = Math.atan2(eyes.right.y - eyes.left.y, eyes.right.x - eyes.left.x);
+    const ux = Math.cos(rad), uy = Math.sin(rad);
+    const vx = -uy, vy = ux;
+    const mx = (L.cx + R.cx) / 2.0, my = (L.cy + R.cy) / 2.0;
+    const u = (p) => (p.x - mx) * ux + (p.y - my) * uy;
+    const v = (p) => (p.x - mx) * vx + (p.y - my) * vy;
+    // 눈썹 높이 = 두 눈썹 가운데 높이의 평균 (눈 선 기준)
+    const vb = (v({ x: L.cx, y: L.cy }) + v({ x: R.cx, y: R.cy })) / 2.0;
+    const tailU = (A, C) => {
+        const dv = v(C) - v(A);
+        if (Math.abs(dv) < 1e-6) return null;
+        const t = (vb - v(A)) / dv;
+        if (!(t > 1)) return null;              // 눈꼬리보다 위에서 만나야 한다
+        return u(A) + t * (u(C) - u(A));
+    };
+    // 앞머리: 콧방울 수직선과 앞눈꼬리 수직선 중 얼굴 가운데에 가까운 쪽.
+    // 코가 넓거나 가까이서 찍은 셀카(광각이라 코가 크게 나온다)에서 콧방울 선을
+    // 그대로 쓰면 앞머리가 너무 바깥에서 시작해 눈썹이 짧고 뭉툭해졌다 (2026-11-02 원장님 사진).
+    const hL = L.nose ? Math.max(u(L.alar), u(L.nose)) : u(L.alar);
+    const hR = R.nose ? Math.min(u(R.alar), u(R.nose)) : u(R.alar);
+    let tL = tailU(L.alar, L.peakRef.corner), tR = tailU(R.alar, R.peakRef.corner);
+    if (!(hR > hL) || tL == null || tR == null || !(tL < hL) || !(tR > hR)) return null;
+    const m = (hL + hR) / 2.0;
+    const headDist = (hR - hL) / 2.0 + (gap || 0);
+    const gTailDist = ((m - tL) + (tR - m)) / 2.0;
+
+    const { f0, f1 } = visibleSpan(browImg);
+    const vis = f1 - f0;
+    if (!(vis > 0.2)) return null;
+    // 꼬리는 가이드 선과 원래 눈썹 꼬리(잰 길이로 얹었을 때) 중 더 바깥 쪽.
+    // 가까이서 · 아래에서 찍은 셀카는 코가 크고 가깝게 나와 가이드 선이 가파르게 서서,
+    // 꼬리가 원래 눈썹보다 짧게 끝났다 (2026-11-02 원장님 사진 — 원래 꼬리보다 45px 안쪽).
+    const oL = u({ x: L.cx, y: L.cy }) - (0.5 - f0) * w0;
+    const oR = u({ x: R.cx, y: R.cy }) + (0.5 - f0) * w0;
+    const tailDist = Math.max(gTailDist, ((m - oL) + (oR - m)) / 2.0);
+    const len = tailDist - headDist;
+    // 원래 눈썹 길이와 너무 다르면(인식이 어긋남) 쓰지 않는다
+    if (!(len > w0 * vis * 0.6) || !(len < w0 * vis * 1.8)) return null;
+    const w = len / vis;
+    return {
+        w,
+        uL: m - tailDist + (0.5 - f0) * w,
+        uR: m + tailDist - (0.5 - f0) * w,
+        ux, uy, mx, my,
+    };
+}
+
+/**
  * 데스크톱판 render_interactive_drag_canvas() 의 파이썬 전처리 전체를 재현해
  * brow-canvas.js 가 기대하는 CFG 값 묶음을 만들어 돌려줍니다.
  *
@@ -372,8 +536,10 @@ export function buildEyebrowConfig(browImg, imgW, imgH, eyes, settings = {}) {
     // 원래 눈썹 앞머리는 성기거나 멀리 떨어진 사람이 많아, 잰 눈썹 자리를 그대로
     // 따르면 미간이 너무 넓게 시작한다 (2026-09-25 원장님). 꼬리는 지금 자리를
     // 지키고, 앞머리만 앞눈꼬리 세로선에 맞춰 그 사이에 맞게 길이를 정한다.
+    // 황금비율 가이드(콧방울 기준)가 먼저, 못 잡으면 예전처럼 앞눈꼬리 기준
     const noseFit = brows && eyes && brows.left.nose && brows.right.nose
-        ? fitHeadToNose(browImg, brows, eyes, baseBrowW, g("head_gap", 0))
+        ? (fitGolden(browImg, brows, eyes, baseBrowW, g("head_gap", 0))
+           || fitHeadToNose(browImg, brows, eyes, baseBrowW, g("head_gap", 0)))
         : null;
     if (noseFit) baseBrowW = noseFit.w;
     // 위쪽에서 걸렀어도 조절바(전체 크기·기장)를 크게 올리면 또 커진다.
@@ -414,8 +580,20 @@ export function buildEyebrowConfig(browImg, imgW, imgH, eyes, settings = {}) {
 
         // 앞머리를 앞눈꼬리에 맞췄으면 그 자리로. 조절바로 크기를 바꿨으면 그만큼
         // 가운데를 기준으로 늘거나 준다 (끌어 옮기면 되니 자리까지 다시 맞추지 않는다).
-        const PL = noseFit ? put(noseFit.uL) : put(uOf(brows.left));
-        const PR = noseFit ? put(noseFit.uR) : put(uOf(brows.right));
+        // 앞머리를 못 맞춘 경우에도 좌우는 얼굴 가운데(두 앞눈꼬리의 가운데)를 기준으로
+        // 거울처럼 놓는다. 원래 눈썹 자리를 그대로 따르면 원래 눈썹의 짝짝이를
+        // 디자인이 물려받는다 (2026-11-01 — 처음부터 대칭으로 시작하게).
+        let sym = null;
+        if (!noseFit) {
+            const half = (uOf(brows.right) - uOf(brows.left)) / 2.0;
+            const n = brows.left.nose && brows.right.nose
+                ? (uOf({ cx: brows.left.nose.x, cy: brows.left.nose.y })
+                 + uOf({ cx: brows.right.nose.x, cy: brows.right.nose.y })) / 2.0
+                : 0;
+            sym = half > 0 && Math.abs(n) < half ? { L: n - half, R: n + half } : { L: -half, R: half };
+        }
+        const PL = noseFit ? put(noseFit.uL) : put(sym.L);
+        const PR = noseFit ? put(noseFit.uR) : put(sym.R);
         leftX  = PL.x + horiz - spacing / 2.0;
         leftY  = PL.y + vert + g("left_y_offset", 0);
         rightX = PR.x + horiz + spacing / 2.0;
